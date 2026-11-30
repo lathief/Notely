@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+frontend/dist/
+
+# Go build output
+backend/api
+backend/bin/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Logs
+*.log
+
+# Browser-check artifacts
+.mlai/browser/
