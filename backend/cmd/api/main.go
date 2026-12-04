@@ -32,6 +32,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("gagal koneksi ke MySQL: %v", err)
 	}
+	if err := mysql.Migrate(db.DB); err != nil {
+		log.Fatalf("gagal menjalankan migrasi: %v", err)
+	}
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(5 * time.Minute)
