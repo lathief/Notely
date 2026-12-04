@@ -24,11 +24,14 @@ services:
       MYSQL_DSN: "root:${MYSQL_ROOT_PASSWORD:-secret}@tcp(db:3306)/${MYSQL_DATABASE:-notepad_db}?parseTime=true&charset=utf8mb4"
       PORT: "8080"
       WS_TOKEN_SECRET: "${WS_TOKEN_SECRET:-dev-only-ganti-di-produksi}"
+      # Backend hanya dijangkau lewat nginx atau loopback, jadi X-Real-IP aman dipercaya untuk rate limit
+      PROXY_HEADER: "X-Real-IP"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   frontend:
     build: ./frontend

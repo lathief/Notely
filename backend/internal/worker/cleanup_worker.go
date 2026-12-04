@@ -2,7 +2,7 @@ package worker
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	"notely/internal/domain"
@@ -19,9 +19,9 @@ func StartCleanupWorker(ctx context.Context, repo domain.NoteRepository, interva
 			return
 		case <-ticker.C:
 			if deleted, err := repo.DeleteExpired(context.Background()); err != nil {
-				log.Printf("[Cleanup] gagal menghapus catatan kedaluwarsa: %v", err)
+				slog.Error("gagal menghapus catatan kedaluwarsa", "err", err)
 			} else if deleted > 0 {
-				log.Printf("[Cleanup] menghapus %d catatan kedaluwarsa", deleted)
+				slog.Info("menghapus catatan kedaluwarsa", "count", deleted)
 			}
 		}
 	}

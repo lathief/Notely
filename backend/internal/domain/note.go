@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"time"
+	"unicode/utf8"
 )
 
 type AccessMode string
@@ -18,7 +19,25 @@ var (
 	ErrInvalidPassword = errors.New("invalid note password")
 	ErrUnauthorized    = errors.New("read-only access cannot modify note")
 	ErrVersionConflict = errors.New("optimistic lock version conflict")
+	ErrTitleTooLong    = errors.New("note title too long")
+	ErrContentTooLarge = errors.New("note content too large")
 )
+
+const (
+	MaxTitleRunes   = 255     // sesuai kolom notes.title VARCHAR(255)
+	MaxContentBytes = 1 << 20 // 1 MiB
+)
+
+// ValidateNoteInput memeriksa batas ukuran judul dan isi sebelum diterima ke RAM atau DB.
+func ValidateNoteInput(title, content string) error {
+	if utf8.RuneCountInString(title) > MaxTitleRunes {
+		return ErrTitleTooLong
+	}
+	if len(content) > MaxContentBytes {
+		return ErrContentTooLarge
+	}
+	return nil
+}
 
 type Note struct {
 	ID           string     `db:"id" json:"id"`

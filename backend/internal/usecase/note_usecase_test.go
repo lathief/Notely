@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,23 @@ func TestUpdateSettings(t *testing.T) {
 	got, _ := uc.GetBySlug(ctx, n.EditSlug)
 	if got.ExpiresAt == nil || time.Until(*got.ExpiresAt) < time.Hour || time.Until(*got.ExpiresAt) > 2*time.Hour+time.Minute {
 		t.Fatalf("expires_at tidak sesuai ttl 2 jam: %v", got.ExpiresAt)
+	}
+}
+
+func TestSaveContentRejectsOversized(t *testing.T) {
+	ctx := context.Background()
+	uc, _ := newUC(t)
+	n, _ := uc.CreateNote(ctx)
+
+	if _, err := uc.SaveContent(ctx, n.ID, "t", strings.Repeat("a", domain.MaxContentBytes+1), 1); !errors.Is(err, domain.ErrContentTooLarge) {
+		t.Fatalf("want ErrContentTooLarge, got %v", err)
+	}
+	// batas judul dihitung per karakter, bukan byte
+	if _, err := uc.SaveContent(ctx, n.ID, strings.Repeat("é", domain.MaxTitleRunes), "x", 1); err != nil {
+		t.Fatalf("judul 255 karakter multibyte harus lolos: %v", err)
+	}
+	if _, err := uc.SaveContent(ctx, n.ID, strings.Repeat("é", domain.MaxTitleRunes+1), "x", 2); !errors.Is(err, domain.ErrTitleTooLong) {
+		t.Fatalf("want ErrTitleTooLong, got %v", err)
 	}
 }
 

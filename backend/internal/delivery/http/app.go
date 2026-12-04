@@ -1,0 +1,105 @@
+package http
+
+import (
+	"errors"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+
+	"notely/internal/delivery/ws"
+	"notely/internal/domain"
+	"notely/internal/usecase"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+)
+
+const (
+	// Batas body = isi maksimum + ruang untuk escape JSON dan field lain.
+	maxBodyBytes = 2*domain.MaxContentBytes + 4096
+
+	createNotesPerMinute = 10
+	verifyPerMinute      = 10
+)
+
+type Options struct {
+	// AllowedOrigins: Origin tambahan yang boleh membuka WebSocket. "*" mengizinkan semua.
+	// Origin yang host-nya sama dengan Host request selalu diizinkan.
+	AllowedOrigins []string
+	// ProxyHeader: header IP klien dari reverse proxy tepercaya (contoh: X-Real-IP), kosong = pakai IP koneksi.
+	ProxyHeader string
+}
+
+// NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
+func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
+	app := fiber.New(fiber.Config{
+		AppName:               "Notely API v1",
+		BodyLimit:             maxBodyBytes,
+		ProxyHeader:           opts.ProxyHeader,
+		DisableStartupMessage: true,
+	})
+	app.Use(accessLog)
+	app.Use(cors.New())
+	app.Use("/api/v1/notes", limiter.New(limiter.Config{
+		Max:        60,
+		Expiration: time.Minute,
+	}))
+	RegisterRoutes(app, uc, hub, opts)
+	return app
+}
+
+// accessLog sengaja memakai c.Path() (tanpa query) agar token WebSocket tidak masuk log.
+func accessLog(c *fiber.Ctx) error {
+	start := time.Now()
+	err := c.Next()
+	status := c.Response().StatusCode()
+	if err != nil { // error handler Fiber baru menulis status setelah middleware selesai
+		status = fiber.StatusInternalServerError
+		var fe *fiber.Error
+		if errors.As(err, &fe) {
+			status = fe.Code
+		}
+	}
+	slog.Info("http",
+		"method", c.Method(),
+		"path", c.Path(),
+		"status", status,
+		"ms", time.Since(start).Milliseconds(),
+		"ip", c.IP(),
+	)
+	return err
+}
+
+func rateLimit(max int, key func(*fiber.Ctx) string) fiber.Handler {
+	return limiter.New(limiter.Config{
+		Max:          max,
+		Expiration:   time.Minute,
+		KeyGenerator: key,
+		LimitReached: func(c *fiber.Ctx) error {
+			c.Set(fiber.HeaderRetryAfter, "60")
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "Terlalu banyak permintaan, coba lagi nanti"})
+		},
+	})
+}
+
+// originAllowed: tanpa header Origin (klien non-browser) diizinkan; selain itu Origin harus sama host
+// dengan request atau masuk daftar allowed.
+func originAllowed(origin, host string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	for _, a := range allowed {
+		if a == "*" || strings.EqualFold(a, origin) {
+			return true
+		}
+	}
+	u, err := url.Parse(origin)
+	return err == nil && strings.EqualFold(u.Host, host)
+}
+
+func internalError(c *fiber.Ctx, err error) error {
+	slog.Error("internal error", "path", c.Path(), "err", err)
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Terjadi kesalahan pada server"})
+}
