@@ -22,3 +22,6 @@ backend/bin/
 
 # Browser-check artifacts
 .mlai/browser/
+
+# Kiro IDE
+.kiro/

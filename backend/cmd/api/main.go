@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,14 +16,12 @@ import (
 	"notely/internal/worker"
 
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/gofiber/fiber/v2/middleware/limiter"
-	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/jmoiron/sqlx"
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	dsn := os.Getenv("MYSQL_DSN")
 	if dsn == "" {
 		dsn = "root:secret@tcp(127.0.0.1:3306)/notepad_db?parseTime=true"
@@ -30,7 +29,10 @@ func main() {
 
 	db, err := sqlx.Connect("mysql", dsn)
 	if err != nil {
-		log.Fatalf("gagal koneksi ke MySQL: %v", err)
+		fatal("gagal koneksi ke MySQL", err)
+	}
+	if err := mysql.Migrate(db.DB); err != nil {
+		fatal("gagal menjalankan migrasi", err)
 	}
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
@@ -44,25 +46,19 @@ func main() {
 	defer stopWorker()
 	go worker.StartCleanupWorker(workerCtx, noteRepo, 15*time.Minute)
 
-	app := fiber.New(fiber.Config{
-		AppName: "Notely API v1",
+	app := httpDelivery.NewApp(noteUC, wsHub, httpDelivery.Options{
+		AllowedOrigins: splitList(os.Getenv("ALLOWED_ORIGINS")),
+		ProxyHeader:    os.Getenv("PROXY_HEADER"),
 	})
-	app.Use(logger.New())
-	app.Use(cors.New())
-	app.Use("/api/v1/notes", limiter.New(limiter.Config{
-		Max:        60,
-		Expiration: 1 * time.Minute,
-	}))
-
-	httpDelivery.RegisterRoutes(app, noteUC, wsHub)
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 	go func() {
+		slog.Info("server berjalan", "port", port)
 		if err := app.Listen(":" + port); err != nil {
-			log.Printf("server berhenti: %v", err)
+			slog.Error("server berhenti", "err", err)
 		}
 	}()
 
@@ -70,7 +66,22 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Menutup server secara graceful...")
+	slog.Info("menutup server secara graceful")
 	stopWorker()
 	_ = app.Shutdown()
+}
+
+func fatal(msg string, err error) {
+	slog.Error(msg, "err", err)
+	os.Exit(1)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

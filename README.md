@@ -14,6 +14,10 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 - Frontend responsif (mobile & desktop) dengan Tailwind CSS
 - Editor dengan pratinjau: Markdown (heading, list, tabel, kode, tautan), JSON (pretty-print), CSV/TSV (tabel), dan teks/kode (nomor baris). Format dideteksi dari ekstensi judul atau isi catatan
 - Impor file teks lokal (`.md`, `.txt`, `.json`, `.csv`, `.yml`, kode, dst.) ke catatan dan unduh isi catatan sebagai file
+- Batas ukuran (judul 255 karakter, isi 1 MiB), rate limit pembuatan catatan dan verifikasi password, pengecekan Origin WebSocket, dan log JSON terstruktur
+- Migrasi skema otomatis saat backend start (golang-migrate); CI GitHub Actions menjalankan format, vet, test, dan build
+
+Rencana pengembangan dan progres per phase ada di [docs/ROADMAP_PROGRESS.md](docs/ROADMAP_PROGRESS.md).
 
 ## Arsitektur
 
@@ -37,33 +41,41 @@ backend/
   internal/delivery/http/      # Fiber handler & route
   internal/delivery/ws/        # Hub & Room WebSocket
   internal/worker/             # cleanup catatan kedaluwarsa
+  internal/testutil/           # fake repository untuk test
   pkg/slug/                    # generator slug acak
-  migrations/                  # skema MySQL
+  pkg/wstoken/                 # token HMAC WebSocket
+  migrations/                  # skema MySQL (*.up.sql / *.down.sql, di-embed ke binary)
 frontend/
   src/hooks/useCollabNote.ts   # koneksi WS, debounce, reconnect
   src/components/              # Editor, ShareModal, PasswordGate
   src/pages/                   # Home, Editor, Viewer, 404
+docs/                          # kontrak API, skema database, arsitektur, progres roadmap
+.github/workflows/ci.yml       # CI
 docker-compose.yml
+.env.example
 ```
 
 ## Menjalankan dengan Docker
 
 ```bash
+cp .env.example .env     # opsional; tanpa .env dipakai nilai default pengembangan
 docker compose up --build -d
 ```
 
 - Aplikasi: http://localhost:3000
-- API langsung: http://localhost:8080/api/v1/notes
-- MySQL: localhost:3306 (`root` / `secret`, database `notepad_db`)
+- API langsung: http://127.0.0.1:8080/api/v1/notes (hanya dari mesin lokal)
+- MySQL tidak dipublikasikan ke host. Akses: `docker compose exec db mysql -p`
+
+Skema dibuat otomatis oleh backend saat start. Volume MySQL lama (dibuat sebelum golang-migrate) tetap
+kompatibel karena migrasi pertama memakai `CREATE TABLE IF NOT EXISTS`.
 
 ## Menjalankan secara lokal (tanpa Docker)
 
-Butuh MySQL 8 dan Go 1.24+, Node 22+.
+Butuh MySQL 8 dan Go 1.26+, Node 22+.
 
 ```bash
-# 1. Database
+# 1. Database kosong (tabel dibuat backend lewat migrasi saat start)
 mysql -u root -p -e "CREATE DATABASE notepad_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-mysql -u root -p notepad_db < backend/migrations/000001_create_notes_table.up.sql
 
 # 2. Backend
 cd backend
@@ -75,6 +87,33 @@ cd frontend
 npm install
 npm run dev             # http://localhost:5173 (proxy /api dan /ws ke :8080)
 ```
+
+## Test
+
+```bash
+# Backend (format, vet, unit + race detector)
+cd backend
+gofmt -l .              # harus kosong
+go vet ./...
+go test -race ./...
+
+# Test integrasi repository dan migrasi butuh MySQL; tanpa variabel ini test tersebut dilewati.
+# DSN harus punya hak CREATE/DROP DATABASE (test membuat database sementara).
+TEST_MYSQL_DSN="root:secret@tcp(127.0.0.1:3306)/?parseTime=true" go test -race ./internal/repository/...
+
+# Frontend
+cd frontend
+npm run typecheck
+npm test
+```
+
+`go test -race` butuh CGO dan compiler C (gcc). Di Windows pasang MinGW-w64/MSYS2.
+
+## Migrasi database
+
+File SQL di `backend/migrations/` bernama `NNNNNN_nama.up.sql` dan `NNNNNN_nama.down.sql`. Backend menjalankan semua
+migrasi `up` yang belum diterapkan saat start; status disimpan di tabel `schema_migrations`. Satu file
+sebaiknya berisi satu statement. Detail skema: [docs/DATABASE.md](docs/DATABASE.md).
 
 ## API
 
@@ -91,12 +130,18 @@ npm run dev             # http://localhost:5173 (proxy /api dan /ws ke :8080)
 Pesan WebSocket: klien kirim `CONTENT_UPDATE`; server mengirim `INIT_STATE`,
 `CONTENT_BROADCAST`, `PRESENCE_UPDATE`, dan `SYNC_SAVED`.
 
+Kontrak lengkap (request, response, status code, batas): [docs/API.md](docs/API.md).
+
 ## Variabel lingkungan
 
 | Nama | Default | Keterangan |
 | --- | --- | --- |
 | `MYSQL_DSN` | `root:secret@tcp(127.0.0.1:3306)/notepad_db?parseTime=true` | DSN MySQL |
 | `PORT` | `8080` | Port HTTP backend |
+| `ALLOWED_ORIGINS` | kosong | Origin tambahan yang boleh membuka WebSocket (pisah koma, `*` = semua). Kosong = hanya Origin dengan host sama dengan request |
+| `PROXY_HEADER` | kosong | Header IP klien dari reverse proxy tepercaya (mis. `X-Real-IP`) untuk rate limit. Kosong = IP koneksi. Jangan diisi bila backend bisa dijangkau langsung dari internet |
+| `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE` | `secret`, `notepad_db` | Hanya dipakai `docker-compose.yml` (lewat `.env`) |
+| `TEST_MYSQL_DSN` | kosong | Hanya untuk test integrasi, lihat bagian Test |
 | `WS_TOKEN_SECRET` | acak per proses | Kunci HMAC untuk token WebSocket catatan berpassword. Set nilai tetap bila backend dijalankan lebih dari satu replika |
 
 ## Catatan keamanan
@@ -106,6 +151,13 @@ sebagai hash bcrypt. Catatan berpassword tidak membocorkan isi lewat HTTP maupun
 klien harus menukar password lewat `POST /api/v1/notes/:slug/verify` dan menyertakan
 `ws_token` (HMAC, berlaku 10 menit, terikat ke id catatan) di query WebSocket
 `/ws/notes/:slug?token=...`. Tanpa token valid koneksi ditutup (kode 1008).
+
+Perlindungan penyalahgunaan:
+
+- Judul maksimum 255 karakter dan isi maksimum 1 MiB. Melewati batas: HTTP `413`, WebSocket ditutup dengan kode 1009.
+- `POST /api/v1/notes`: 10 permintaan/menit per IP. `POST /api/v1/notes/:slug/verify`: 10 permintaan/menit per IP dan slug. Selebihnya `429` dengan header `Retry-After`.
+- Koneksi WebSocket dengan header `Origin` asing ditolak (`403`). Klien tanpa `Origin` (non-browser) tetap diterima.
+- Pesan error internal (mis. kesalahan database) tidak dikirim ke klien. Log JSON tidak memuat query string, jadi `ws_token` tidak tercatat.
 
 State WebSocket hidup di RAM satu instance backend — untuk skala lebih dari satu instance
 diperlukan pub/sub (mis. Redis) atau sticky session, dan `WS_TOKEN_SECRET` harus sama di

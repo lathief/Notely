@@ -73,6 +73,9 @@ func (u *NoteUsecase) VerifyPassword(ctx context.Context, s, rawPassword string)
 }
 
 func (u *NoteUsecase) SaveContent(ctx context.Context, id, title, content string, version uint) (uint, error) {
+	if err := domain.ValidateNoteInput(title, content); err != nil {
+		return 0, err
+	}
 	if title == "" {
 		title = "Untitled Note"
 	}

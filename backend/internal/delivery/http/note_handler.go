@@ -20,14 +20,15 @@ type NoteHandler struct {
 	signer *wstoken.Signer
 }
 
-func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub) {
+func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) {
 	signer := wstoken.NewSigner(10 * time.Minute)
 	h := &NoteHandler{uc: uc, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
-	api.Post("/", h.CreateNote)
+	api.Post("/", rateLimit(createNotesPerMinute, nil), h.CreateNote)
 	api.Get("/:slug", h.GetNote)
-	api.Post("/:slug/verify", h.VerifyPassword)
+	// Batas per IP+slug agar brute-force password satu catatan tetap dibatasi
+	api.Post("/:slug/verify", rateLimit(verifyPerMinute, func(c *fiber.Ctx) string { return c.IP() + "|" + c.Params("slug") }), h.VerifyPassword)
 	api.Put("/:edit_slug", h.UpdateNoteHTTP)
 	api.Patch("/:edit_slug/settings", h.UpdateSettings)
 
@@ -37,6 +38,9 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub) {
 
 	// WebSocket Upgrade Middleware & Endpoint
 	app.Use("/ws", func(c *fiber.Ctx) error {
+		if !originAllowed(c.Get(fiber.HeaderOrigin), c.Get(fiber.HeaderHost), opts.AllowedOrigins) {
+			return fiber.ErrForbidden
+		}
 		if websocket.IsWebSocketUpgrade(c) {
 			return c.Next()
 		}
@@ -48,7 +52,7 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub) {
 func (h *NoteHandler) CreateNote(c *fiber.Ctx) error {
 	note, err := h.uc.CreateNote(c.Context())
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(note)
 }
@@ -63,7 +67,7 @@ func (h *NoteHandler) GetNote(c *fiber.Ctx) error {
 		if errors.Is(err, domain.ErrNoteExpired) {
 			return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Catatan sudah kedaluwarsa"})
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, err)
 	}
 
 	// State content hanya diberikan lewat WebSocket setelah password terverifikasi
@@ -121,7 +125,10 @@ func (h *NoteHandler) UpdateNoteHTTP(c *fiber.Ctx) error {
 		if errors.Is(err, domain.ErrVersionConflict) {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Konflik versi, silakan muat ulang"})
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		if errors.Is(err, domain.ErrTitleTooLong) || errors.Is(err, domain.ErrContentTooLarge) {
+			return c.Status(fiber.StatusRequestEntityTooLarge).JSON(fiber.Map{"error": "Judul atau isi catatan melebihi batas"})
+		}
+		return internalError(c, err)
 	}
 	return c.JSON(fiber.Map{"version": newVer, "status": "SAVED"})
 }
@@ -169,7 +176,7 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		return
 	}
 
-	conn.SetReadLimit(1 << 20)
+	conn.SetReadLimit(maxBodyBytes)
 
 	room := h.hub.GetOrCreateRoom(note)
 	client := &ws.Client{
@@ -179,15 +186,22 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 	}
 
 	room.Register(client)
-	defer room.Unregister(client)
 
-	// Writer goroutine
+	// Writer goroutine. Handler baru boleh return setelah writer selesai, karena conn
+	// dikembalikan ke pool oleh fiber begitu handler return.
+	writerDone := make(chan struct{})
 	go func() {
+		defer close(writerDone)
 		for msg := range client.Send {
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				break
 			}
 		}
+	}()
+	defer func() {
+		room.Unregister(client) // menutup client.Send sehingga writer berhenti
+		<-writerDone
 	}()
 
 	// Keep-alive: bila tidak ada pesan selama 60 detik, koneksi dianggap mati
@@ -207,6 +221,11 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 			title, _ := incoming.Payload["title"].(string)
 			content, _ := incoming.Payload["content"].(string)
 			senderID, _ := incoming.Payload["sender_id"].(string)
+			if domain.ValidateNoteInput(title, content) != nil {
+				// WriteControl aman dipanggil bersamaan dengan writer goroutine
+				_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseMessageTooBig, "payload too large"), time.Now().Add(time.Second))
+				return
+			}
 			room.HandleUpdate(client, title, content, senderID)
 		}
 	}

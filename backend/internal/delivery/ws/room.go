@@ -3,7 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -163,7 +163,7 @@ func (r *Room) FlushToDB() {
 
 	newVer, err := r.usecase.SaveContent(ctx, r.noteID, title, content, ver)
 	if err != nil {
-		log.Printf("[Room %s] gagal flush ke MySQL: %v", r.noteID, err)
+		slog.Error("gagal flush ke MySQL", "note_id", r.noteID, "err", err)
 		r.mu.Lock()
 		r.isDirty = true
 		r.mu.Unlock()
