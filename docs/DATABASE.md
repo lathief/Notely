@@ -1,6 +1,36 @@
 # Skema database
 
-MySQL 8, `utf8mb4` / `utf8mb4_unicode_ci`, engine InnoDB.
+MySQL 8.0.19 atau lebih baru (pencatatan perangkat memakai sintaks alias baris `INSERT ... AS new`), `utf8mb4` /
+`utf8mb4_unicode_ci`, engine InnoDB. Docker Compose memakai image `mysql:8.0` dengan server berkarakter `utf8mb4`.
+
+```mermaid
+erDiagram
+  notes ||--o{ device_notes : "note_id (CASCADE)"
+  device_notes ||--o{ device_note_tags : "device_id + note_id (CASCADE)"
+  notes {
+    CHAR36 id PK
+    VARCHAR32 edit_slug UK
+    VARCHAR32 view_slug UK
+    VARCHAR255 title
+    LONGTEXT content
+    INT_UNSIGNED version
+    VARCHAR255 password_hash
+    TIMESTAMP expires_at
+  }
+  device_notes {
+    CHAR36 device_id PK
+    CHAR36 note_id PK
+    ENUM role
+    TIMESTAMP3 last_opened_at
+  }
+  device_note_tags {
+    CHAR36 device_id PK
+    CHAR36 note_id PK
+    VARCHAR32 tag PK
+  }
+```
+
+`device_id` bukan kunci asing ke tabel mana pun: tidak ada tabel perangkat atau pengguna, hanya UUID yang dikirim klien.
 
 ## Migrasi
 
@@ -29,9 +59,11 @@ Beberapa instance yang start bersamaan aman karena golang-migrate memakai `GET_L
 | `version` | `INT UNSIGNED` | Optimistic locking, naik 1 per flush |
 | `password_hash` | `VARCHAR(255)` NULL | bcrypt |
 | `expires_at` | `TIMESTAMP` NULL | Dihapus worker tiap 15 menit |
-| `last_edited_at`, `created_at`, `updated_at` | `TIMESTAMP` | |
+| `last_edited_at`, `created_at` | `TIMESTAMP` | Default `CURRENT_TIMESTAMP`. `last_edited_at` diperbarui saat konten disimpan |
+| `updated_at` | `TIMESTAMP` | Default `CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`, berubah pada setiap `UPDATE` baris |
 
-Indeks: `edit_slug`, `view_slug`, `expires_at`.
+Indeks: `edit_slug`, `view_slug` (keduanya juga `UNIQUE`), dan `expires_at`. Pencarian slug memakai
+`WHERE edit_slug = ? OR view_slug = ?`. Kolom `title`, `content`, `password_hash` tidak berindeks.
 
 ## Tabel `device_notes`
 

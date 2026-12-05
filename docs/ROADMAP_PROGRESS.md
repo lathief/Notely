@@ -5,13 +5,16 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 
 | Phase | Branch | Task | Status |
 | --- | --- | --- | --- |
-| 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, PR #1 di-merge (CI hijau). Tindak lanjut: `fix/phase-0-followup` |
+| 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, PR #1 di-merge (CI hijau). Tindak lanjut: `fix/phase-0-followup`, PR #2 di-merge |
 | 1 Editor dan tema | `feat/phase-1-editor-theme` | 4 Tema gelap, 5 CodeMirror 6, 6 Toolbar | Selesai, PR #3 di-merge |
-| 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID (+ QR, E2E Playwright, tindak lanjut review) | Selesai, menunggu review PR |
+| 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID (+ QR, E2E Playwright, tindak lanjut review) | Selesai, PR #4 di-merge |
 | 3 CRDT | `feat/phase-3-crdt-yjs` | 12 Relay Yjs, 13 Binding frontend, 14 Awareness, 15 Kompaksi | Belum |
 | 4 Riwayat versi | `feat/phase-4-version-history` | 16 Snapshot dan API, 17 UI dan restore | Belum |
 | 5 Offline | `feat/phase-5-offline-pwa` | 18 y-indexeddb, 19 PWA | Belum |
 | 6 Export dan final | `feat/phase-6-export-finalization` | 20 Export HTML/PDF, 21 Finalisasi | Belum |
+
+Dokumen ini adalah log keputusan dan hasil per phase, jadi sebagian kalimat menggambarkan keadaan pada saat phase itu dikerjakan.
+Untuk perilaku saat ini, rujuk [API.md](API.md), [DATABASE.md](DATABASE.md), [ARCHITECTURE.md](ARCHITECTURE.md), dan [README](../README.md).
 
 ## Phase 0
 
@@ -43,9 +46,51 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 - Dialog Bagikan selalu mengirim `ttl_hours` (default "Tidak kedaluwarsa") karena UI belum menerima `expires_at`. Menyimpan password di sana tetap mereset kedaluwarsa. Perlu diperbaiki bersama pekerjaan UI berikutnya.
 - Penjelasan batasan Device ID (bukan autentikasi) ditambahkan di Phase 2 saat fiturnya ada.
 
-## Phase 2: Perangkat, daftar, tag, pencarian (`feat/phase-2-device-notes-search`)
+## Phase 0: tindak lanjut (`fix/phase-0-followup`, PR #2)
 
-Migrasi baru: `000002_create_device_notes`, `000003_create_device_note_tags`. Tidak ada environment variable baru.
+Menutup temuan yang tersisa setelah PR #1.
+
+- **Frontend, 413 dan 429:** `api/client.ts` tidak lagi gagal mem-parsing body non-JSON dan memberi pesan jelas untuk 413 dan 429. Pembuatan catatan dari editor yang gagal kini menampilkan pesan, bukan unhandled rejection.
+- **Frontend, batas ukuran:** `lib/limits.ts` mencerminkan batas server (255 karakter, 1 MiB). Semua perubahan lokal di `useCollabNote` lewat satu fungsi yang menolak perubahan di atas batas dan menampilkan pesan. Impor file dicek sebelum dialog konfirmasi. Close code 1009 dari server juga ditampilkan.
+- **`PATCH settings`:** field yang tidak dikirim dibiarkan seperti semula (sebelumnya menghapus). Dialog Bagikan tidak mengirim `password` bila catatan sudah berpassword dan kolomnya dikosongkan, sesuai placeholder "kosongkan untuk tetap". Error internal tidak lagi bocor sebagai `400`: kini `403`, `404`, `410`, atau `500` generik.
+- **CORS:** tidak ada lagi `*`. Header CORS hanya dikirim untuk origin di `ALLOWED_ORIGINS`.
+- **Rate limit:** limiter umum kini membalas JSON + `Retry-After`. Batas pembuatan catatan bisa diatur lewat `CREATE_RATE_LIMIT` untuk pengguna yang berbagi IP.
+- **Pengujian:** saat tindak lanjut ini ditulis, logika `useCollabNote` dan banner `Editor` belum punya test. Sudah ditambahkan di Phase 1 Task 4 setelah Testing Library dipasang.
+
+## Phase 1: Editor dan tampilan (`feat/phase-1-editor-theme`)
+
+Tidak ada perubahan backend, API, skema database, atau environment variable.
+
+### Task 4: Tema gelap
+- Preferensi Sistem, Terang, Gelap lewat satu tombol "Tema" yang berputar. Tombol ada di toolbar editor, dan di halaman lain sebagai tombol mengambang (`/new`, 404, gerbang password). Sejak Phase 2, tombol di Home berada di header halaman, bukan mengambang.
+- Semua halaman dan pratinjau (Markdown, JSON, CSV, kode, dialog Bagikan) punya varian `dark:`. Kelas yang berulang dipusatkan di `lib/ui.ts`.
+- Testing Library, jsdom, dan user-event ditambahkan. Test untuk hook dan komponen yang sebelumnya tertunda dari Phase 0 (`useCollabNote` batas ukuran dan close code 1009, banner `Editor`) ikut ditambahkan.
+
+### Task 5: CodeMirror 6
+- Textarea diganti `CodeEditor`: syntax highlight untuk Markdown, JSON, JS/TS, Python, Go, Rust, Java, SQL, CSS, HTML, XML, YAML, shell, TOML, INI (dimuat lazy), nomor baris, undo/redo, dan pembungkus baris. Protokol WebSocket lama tidak berubah.
+- Keputusan desain: sinkronisasi dari luar memakai diff minimal dan tidak masuk riwayat undo. Ini juga persiapan untuk Yjs di Phase 3, yang akan memakai undo manager sendiri.
+- Batas 1 MiB dijaga langsung di editor (pengetikan dan tempel ditolak, banner tampil).
+
+### Task 6: Toolbar
+- Tebal, miring, kode inline, tautan, judul 1 sampai 3, daftar poin, bernomor, centang, kutipan, blok kode, undo, redo. Tombol Buka file dan Unduh dipindah ke toolbar. Mode hanya-baca hanya menampilkan Unduh.
+- Perintah Markdown berupa fungsi murni dan diuji: toggle (pasang lalu lepas), banyak seleksi, penomoran, indentasi daftar, dan miring di dalam tebal.
+- Pratinjau Markdown kini menampilkan daftar centang sebagai kotak centang nonaktif.
+- Penyimpangan dari rencana: alat Markdown tampil juga untuk catatan teks polos, bukan hanya Markdown, supaya terlihat pada catatan baru sebelum isinya terdeteksi sebagai Markdown.
+
+### Hasil verifikasi
+- `npm run typecheck`, `npm test` (13 file, 77 test), dan `npm run build` lolos. Backend tidak berubah (test Phase 0 tetap hijau).
+- Dicek di Chrome headless terhadap stack Docker asli: editor terang dan gelap, viewer terang dan gelap, WebSocket tersambung. Satu cacat ditemukan dan diperbaiki: latar editor gelap awalnya abu-abu bawaan oneDark.
+
+### Catatan untuk phase berikutnya
+- Bundle utama 517 kB (169 kB gzip) karena CodeMirror, di atas ambang peringatan Vite 500 kB. Bahasa sudah dipisah. Pemisahan lebih lanjut ditunda.
+- Interaksi nyata di browser (mengetik, klik toolbar, pintasan) awalnya hanya diuji lewat jsdom dan screenshot. Sekarang tercakup E2E Playwright (toolbar, pintasan, undo, tema). Tempel teks besar (di atas 1 MiB) belum punya skenario E2E; batasnya diuji di tingkat komponen dan backend.
+- Pada boot pertama dengan volume kosong, backend sempat restart beberapa kali karena healthcheck MySQL lulus saat server inisialisasi sementara masih jalan. Sudah diperbaiki: backend mencoba ulang koneksi (lihat "Tindak lanjut setelah review" Phase 2).
+- Dialog Bagikan masih mereset kedaluwarsa (lihat catatan Phase 0).
+
+## Phase 2: Perangkat, daftar, tag, pencarian (`feat/phase-2-device-notes-search`, PR #4)
+
+Migrasi baru: `000002_create_device_notes`, `000003_create_device_note_tags`. Environment variable baru: `API_RATE_LIMIT`
+(ditambahkan pada tindak lanjut review di bawah).
 
 ### Task 7: Device ID dan pencatatan
 - Klien membuat UUID (dengan cadangan `getRandomValues` di konteks non-HTTPS dan cadangan memori bila `localStorage` diblokir) dan mengirimnya sebagai `X-Device-ID`.
@@ -113,43 +158,17 @@ konkurensi tag); frontend typecheck, 153 test unit, dan build lolos; E2E 7 skena
 Yang masih terbuka: skenario E2E untuk tempel teks besar (di atas 1 MiB) dan untuk koneksi WebSocket yang putus lalu tersambung
 ulang. Keduanya berkaitan dengan protokol baru Phase 3 dan offline Phase 5, jadi ditambahkan bersama fitur itu.
 
-## Phase 1: Editor dan tampilan (`feat/phase-1-editor-theme`)
+## Audit keselarasan dokumentasi (`docs/sync-documentation-with-code`)
 
-Tidak ada perubahan backend, API, skema database, atau environment variable.
+Audit seluruh dokumen terhadap kode pada `master` setelah PR #4. Kode tidak diubah. Yang diperbaiki hanya dokumen: README,
+`docs/API.md`, `docs/DATABASE.md`, `docs/ARCHITECTURE.md`, dan dokumen ini (urutan bagian dan status).
 
-### Task 4: Tema gelap
-- Preferensi Sistem, Terang, Gelap lewat satu tombol "Tema" yang berputar. Tombol ada di toolbar editor dan sebagai tombol mengambang di Home, 404, dan gerbang password.
-- Semua halaman dan pratinjau (Markdown, JSON, CSV, kode, dialog Bagikan) punya varian `dark:`. Kelas yang berulang dipusatkan di `lib/ui.ts`.
-- Testing Library, jsdom, dan user-event ditambahkan. Test untuk hook dan komponen yang sebelumnya tertunda dari Phase 0 (`useCollabNote` batas ukuran dan close code 1009, banner `Editor`) ikut ditambahkan.
+Temuan pada kode yang **tidak diubah** karena di luar lingkup audit, dicatat untuk keputusan berikutnya:
 
-### Task 5: CodeMirror 6
-- Textarea diganti `CodeEditor`: syntax highlight untuk Markdown, JSON, JS/TS, Python, Go, Rust, Java, SQL, CSS, HTML, XML, YAML, shell, TOML, INI (dimuat lazy), nomor baris, undo/redo, dan pembungkus baris. Protokol WebSocket lama tidak berubah.
-- Keputusan desain: sinkronisasi dari luar memakai diff minimal dan tidak masuk riwayat undo. Ini juga persiapan untuk Yjs di Phase 3, yang akan memakai undo manager sendiri.
-- Batas 1 MiB dijaga langsung di editor (pengetikan dan tempel ditolak, banner tampil).
-
-### Task 6: Toolbar
-- Tebal, miring, kode inline, tautan, judul 1 sampai 3, daftar poin, bernomor, centang, kutipan, blok kode, undo, redo. Tombol Buka file dan Unduh dipindah ke toolbar. Mode hanya-baca hanya menampilkan Unduh.
-- Perintah Markdown berupa fungsi murni dan diuji: toggle (pasang lalu lepas), banyak seleksi, penomoran, indentasi daftar, dan miring di dalam tebal.
-- Pratinjau Markdown kini menampilkan daftar centang sebagai kotak centang nonaktif.
-- Penyimpangan dari rencana: alat Markdown tampil juga untuk catatan teks polos, bukan hanya Markdown, supaya terlihat pada catatan baru sebelum isinya terdeteksi sebagai Markdown.
-
-### Hasil verifikasi
-- `npm run typecheck`, `npm test` (13 file, 77 test), dan `npm run build` lolos. Backend tidak berubah (test Phase 0 tetap hijau).
-- Dicek di Chrome headless terhadap stack Docker asli: editor terang dan gelap, viewer terang dan gelap, WebSocket tersambung. Satu cacat ditemukan dan diperbaiki: latar editor gelap awalnya abu-abu bawaan oneDark.
-
-### Catatan untuk phase berikutnya
-- Bundle utama 517 kB (169 kB gzip) karena CodeMirror, di atas ambang peringatan Vite 500 kB. Bahasa sudah dipisah. Pemisahan lebih lanjut ditunda.
-- Interaksi nyata di browser (mengetik, klik toolbar, pintasan) awalnya hanya diuji lewat jsdom dan screenshot. Sekarang tercakup E2E Playwright (toolbar, pintasan, undo, tema). Tempel teks besar (di atas 1 MiB) belum punya skenario E2E; batasnya diuji di tingkat komponen dan backend.
-- Pada boot pertama dengan volume kosong, backend sempat restart beberapa kali karena healthcheck MySQL lulus saat server inisialisasi sementara masih jalan. Sudah diperbaiki: backend mencoba ulang koneksi (lihat "Tindak lanjut setelah review" Phase 2).
-- Dialog Bagikan masih mereset kedaluwarsa (lihat catatan Phase 0).
-
-## Phase 0: tindak lanjut (`fix/phase-0-followup`)
-
-Menutup temuan yang tersisa setelah PR #1.
-
-- **Frontend, 413 dan 429:** `api/client.ts` tidak lagi gagal mem-parsing body non-JSON dan memberi pesan jelas untuk 413 dan 429. Pembuatan catatan dari editor yang gagal kini menampilkan pesan, bukan unhandled rejection.
-- **Frontend, batas ukuran:** `lib/limits.ts` mencerminkan batas server (255 karakter, 1 MiB). Semua perubahan lokal di `useCollabNote` lewat satu fungsi yang menolak perubahan di atas batas dan menampilkan pesan. Impor file dicek sebelum dialog konfirmasi. Close code 1009 dari server juga ditampilkan.
-- **`PATCH settings`:** field yang tidak dikirim dibiarkan seperti semula (sebelumnya menghapus). Dialog Bagikan tidak mengirim `password` bila catatan sudah berpassword dan kolomnya dikosongkan, sesuai placeholder "kosongkan untuk tetap". Error internal tidak lagi bocor sebagai `400`: kini `403`, `404`, `410`, atau `500` generik.
-- **CORS:** tidak ada lagi `*`. Header CORS hanya dikirim untuk origin di `ALLOWED_ORIGINS`.
-- **Rate limit:** limiter umum kini membalas JSON + `Retry-After`. Batas pembuatan catatan bisa diatur lewat `CREATE_RATE_LIMIT` untuk pengguna yang berbagi IP.
-- **Pengujian:** saat tindak lanjut ini ditulis, logika `useCollabNote` dan banner `Editor` belum punya test. Sudah ditambahkan di Phase 1 Task 4 setelah Testing Library dipasang.
+- `PUT /notes/:edit_slug` dan `PATCH /notes/:edit_slug/settings` tidak memeriksa password. Pemegang `edit_slug` bisa menimpa isi dan
+  mengganti atau menghapus password catatan berpassword. Sekarang tercatat di API.md dan README.
+- Koneksi WebSocket yang tidak mengirim pesan selama 60 detik ditutup server (tidak ada ping dari server maupun klien). Frontend
+  menyambung ulang otomatis, jadi dampaknya hanya sambungan ulang berkala pada tautan yang hanya membaca. Protokol Phase 3 sebaiknya
+  menambah ping/awareness berkala.
+- Komentar di `backend/internal/domain/device.go` (`MinTermRunes` dan `SearchTerms`) masih menyebut FULLTEXT, padahal pencarian memakai `LIKE`.
+  `domain.ErrInvalidPassword` didefinisikan tetapi tidak dipakai di mana pun.

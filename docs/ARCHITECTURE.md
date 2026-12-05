@@ -5,20 +5,28 @@ flowchart LR
   B[Browser React + TS] -- "/api, /ws" --> N[nginx]
   N -- "X-Real-IP, Host" --> A[Fiber app]
   subgraph Backend Go
-    A --> MW[accessLog slog, CORS, limiter, Origin check WS]
-    MW --> H[delivery/http handler]
-    MW --> W[delivery/ws Hub + Room]
-    H --> U[usecase]
+    A --> MW[middleware: accessLog slog, CORS, limiter, device ID, Origin check WS]
+    MW --> H[delivery/http: note_handler, device_handler, endpoint WebSocket]
+    H -- "ServeWebSocket" --> W[delivery/ws Hub + Room]
+    H --> U[usecase: Note, Device]
     W --> U
     U --> D[domain]
-    U --> R[repository/mysql]
+    U --> R[repository/mysql: Note, DeviceNote]
     WK[worker cleanup] --> R
     MIG[Migrate saat start] --> DB
   end
   R --> DB[(MySQL)]
 ```
 
+Arah dependensi: `delivery` → `usecase` → `domain` ← `repository`. Paket `domain` hanya berisi entitas, aturan validasi, dan
+antarmuka repository; `usecase` bergantung pada antarmuka itu, bukan pada MySQL. Handler WebSocket (`ServeWebSocket`) berada
+di `delivery/http/note_handler.go`, sedangkan `delivery/ws` hanya berisi `Hub` dan `Room`.
+
 - `delivery/http/app.go` merakit aplikasi (`NewApp`): batas body, `ProxyHeader`, log akses, CORS (hanya untuk `ALLOWED_ORIGINS`), rate limit.
+- Urutan middleware: `accessLog` → CORS (hanya bila `ALLOWED_ORIGINS` diisi) → limiter `/api/v1/notes` (default 60/menit) →
+  `deviceIDMiddleware` (`/api/v1`) → grup `/api/v1/devices/me` (limiter 120/menit, lalu `requireDevice`) → rute catatan
+  (`POST /` dengan limiter pembuatan, `POST /:slug/verify` dengan limiter per IP dan slug). Rute `/ws` punya pemeriksaan Origin
+  sendiri (403 bila asing, 426 bila bukan upgrade). `/health` tidak melewati limiter.
 - Validasi ukuran ada di `domain.ValidateNoteInput`, dipakai oleh `usecase.SaveContent` dan oleh reader WebSocket.
 - Handler WebSocket menunggu goroutine penulis selesai sebelum return, karena Fiber mengembalikan `Conn` ke pool saat handler return.
 - Log: JSON ke stdout (`log/slog`). Log akses memakai path tanpa query string agar token WS tidak tercatat.
@@ -41,10 +49,32 @@ flowchart LR
 - **Pencatatan:** `NoteHandler` memanggil `DeviceUsecase.Touch` setelah `POST /notes`, `GET /notes/:slug` (hanya catatan tanpa password), dan `POST /notes/:slug/verify` yang berhasil. Kegagalannya hanya masuk log supaya catatan tetap terbuka. Role `EDIT` tidak turun jadi `VIEW`.
 - **Middleware device ID:** header yang tidak valid diperlakukan seperti tidak ada. Hanya grup `/devices/me` yang menolaknya (`400`).
 - **Kepemilikan:** setiap query repository selalu memakai `device_id` dari header, tidak pernah dari parameter. Perangkat lain mendapat `404` untuk catatan/tag milik perangkat ini.
-- **Daftar:** satu query `device_notes JOIN notes` dengan filter kedaluwarsa, filter tag (`EXISTS`), dan pencarian (`LIKE` per istilah), lalu satu query tambahan untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
+- **Daftar:** tiga query per permintaan: `COUNT(*)` untuk `total`, satu `SELECT` daftar dari `device_notes JOIN notes` (dengan filter kedaluwarsa, filter tag lewat `EXISTS`, dan pencarian `LIKE` per istilah, diurutkan terakhir dibuka atau jumlah istilah di judul), lalu satu query untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
 - **Pencarian:** istilah dari `domain.SearchTerms` (huruf/angka saja, jadi aman disisipkan sebagai parameter `LIKE`). Catatan berpassword hanya dicocokkan lewat judul dan `snippet`-nya `NULL` (isinya tidak dibuka). Alasan tidak memakai FULLTEXT ada di [DATABASE.md](DATABASE.md#pencarian).
 - **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar (dan pada pemuatan pertama dialihkan ke `/new` bila perangkat belum punya catatan sama sekali), `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
 - **QR:** `QrCode` menggambar matriks dari `qrcode-generator` (level koreksi M) sebagai SVG berisi satu `rect` putih dan satu `path` hitam, tanpa `innerHTML`, dengan zona hening 4 modul. QR selalu hitam di atas putih meski tema gelap, karena pemindai butuh kontras, dan hanya tampil bersamaan dengan kode yang ditampilkan (sama sensitifnya). QR hanya memuat kode apa adanya, bukan tautan: mengimpor dari tautan otomatis akan memungkinkan pihak lain memindahkan perangkat Anda ke kode miliknya dan membaca catatan yang Anda buat sesudahnya. Test membuktikan keterbacaan dengan mendekodenya memakai `jsqr`.
+
+## Frontend: rute dan halaman daftar
+
+| Rute | Halaman | Perilaku |
+| --- | --- | --- |
+| `/` | `HomePage` | Daftar catatan perangkat. Pada pemuatan pertama, perangkat tanpa catatan dialihkan ke `/new` |
+| `/new` | `NewNotePage` | `POST /notes` lalu pindah ke `/e/:edit_slug` (tanpa riwayat) |
+| `/e/:slug` | `EditorPage` | Editor (akses `EDIT`), gerbang password bila catatan berpassword |
+| `/v/:slug` | `ViewerPage` | Editor hanya-baca (akses `VIEW`), gerbang password bila perlu |
+| `/404` dan `*` | `NotFoundPage` | Rute lain dialihkan ke `/404` |
+
+```mermaid
+flowchart TD
+  HP[HomePage] --> NL[NoteList: baris, tag, penanda kata]
+  HP --> DM[DeviceSettingsModal]
+  HP --> UD[useDebounced 300 ms]
+  HP --> S[lib/search + lib/tags: validasi sama dengan server]
+  DM --> Q[QrCode: SVG dari qrcode-generator]
+  DM --> DI[lib/deviceId: UUID di localStorage]
+  HP --> AC[api/client]
+  AC -- "header X-Device-ID" --> DI
+```
 
 ## Frontend (Phase 1)
 
@@ -75,8 +105,9 @@ flowchart TD
 
 | Lapisan | Lokasi | Catatan |
 | --- | --- | --- |
-| Usecase | `internal/usecase` | Memakai `testutil.MemRepo` |
-| HTTP dan WebSocket | `internal/delivery/http` | Server nyata di `127.0.0.1:0`, rate limit, batas ukuran, Origin |
+| Domain, `pkg`, dan `cmd/api` | `internal/domain`, `pkg/slug`, `pkg/wstoken`, `cmd/api` | Normalisasi device ID/tag/istilah pencarian, slug, token WS, dan `retry` |
+| Usecase | `internal/usecase` | Memakai `testutil.MemRepo` dan `testutil.MemDeviceRepo` |
+| HTTP dan WebSocket | `internal/delivery/http` | Server nyata di `127.0.0.1:0`, rate limit, batas ukuran, Origin, endpoint `/devices/me`, pencatatan perangkat |
 | Repository dan migrasi | `internal/repository/mysql` | Butuh `TEST_MYSQL_DSN`, jika tidak dilewati. CI memakai service container MySQL 8 |
 | Frontend, logika murni | `frontend/src/lib/*.test.ts`, `src/api/*.test.ts` | Vitest, environment Node |
 | Frontend, hook dan komponen | `frontend/src/**/*.test.tsx` | Vitest + Testing Library, `// @vitest-environment jsdom`. `src/test/setup.ts` men-stub pengukuran teks untuk CodeMirror |
