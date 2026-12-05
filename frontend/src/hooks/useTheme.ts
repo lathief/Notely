@@ -21,7 +21,10 @@ function apply() {
 
 apply();
 // Saat preferensi "Sistem", ikuti perubahan tema OS secara langsung.
-media?.addEventListener('change', apply);
+media?.addEventListener('change', () => {
+  apply();
+  listeners.forEach((l) => l());
+});
 
 export function setThemePreference(next: ThemePreference) {
   current = next;
@@ -37,6 +40,11 @@ export function setThemePreference(next: ThemePreference) {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Tema yang sedang berlaku (sudah memperhitungkan mode Sistem). */
+export function useIsDark(): boolean {
+  return useSyncExternalStore(subscribe, () => document.documentElement.classList.contains('dark'));
 }
 
 export function useTheme() {

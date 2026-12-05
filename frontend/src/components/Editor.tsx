@@ -4,6 +4,8 @@ import type { SyncStatus } from '../hooks/useCollabNote';
 import { checkLimits, MAX_TITLE_CHARS } from '../lib/limits';
 import { detectFormat, downloadFileName, IMPORT_ACCEPT } from '../lib/noteFormat';
 import { btnGhost, btnPrimary } from '../lib/ui';
+import { EditorSelection } from '@codemirror/state';
+import CodeEditor, { type CodeEditorHandle } from './CodeEditor';
 import PreviewPane from './PreviewPane';
 import ThemeToggle from './ThemeToggle';
 
@@ -58,9 +60,9 @@ export default function Editor({
   notice,
 }: Props) {
   const [copied, setCopied] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('edit');
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<CodeEditorHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const autoPreviewed = useRef(false);
   const readonly = accessMode !== 'EDIT';
@@ -73,10 +75,10 @@ export default function Editor({
   }, [copied]);
 
   useEffect(() => {
-    if (!importError) return;
-    const timer = window.setTimeout(() => setImportError(null), 6000);
+    if (!localNotice) return;
+    const timer = window.setTimeout(() => setLocalNotice(null), 6000);
     return () => window.clearTimeout(timer);
-  }, [importError]);
+  }, [localNotice]);
 
   // Halaman hanya-baca membuka pratinjau lebih dulu bila isinya berformat (md/json/csv/kode).
   useEffect(() => {
@@ -85,36 +87,30 @@ export default function Editor({
     if (format.id !== 'text') setView('preview');
   }, [readonly, content, format.id]);
 
-  const replaceRange = (start: number, end: number, replacement: string) => {
-    const next = `${content.slice(0, start)}${replacement}${content.slice(end)}`;
-    onContentChange(next);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      const pos = start + replacement.length;
-      el.setSelectionRange(pos, pos);
-    });
-  };
-
+  // Toolbar sederhana yang bekerja langsung pada EditorView (diganti toolbar lengkap di Task 6)
   const wrapSelection = (before: string, after: string) => {
-    if (readonly) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const selected = content.slice(start, end);
-    replaceRange(start, end, `${before}${selected}${after}`);
+    const view = editorRef.current?.getView();
+    if (readonly || !view) return;
+    view.dispatch(
+      view.state.changeByRange((range) => ({
+        changes: [
+          { from: range.from, insert: before },
+          { from: range.to, insert: after },
+        ],
+        range: EditorSelection.range(range.from + before.length, range.to + before.length),
+      })),
+    );
+    view.focus();
   };
 
   const insertLine = (prefix: string) => {
-    if (readonly) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    const pos = el.selectionStart;
-    const needsNewline = pos > 0 && content[pos - 1] !== '\n';
+    const view = editorRef.current?.getView();
+    if (readonly || !view) return;
+    const pos = view.state.selection.main.head;
+    const needsNewline = pos > 0 && view.state.doc.sliceString(pos - 1, pos) !== '\n';
     const insert = `${needsNewline ? '\n' : ''}${prefix}`;
-    replaceRange(pos, pos, insert);
+    view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
+    view.focus();
   };
 
   const copyContent = async () => {
@@ -136,11 +132,11 @@ export default function Editor({
     // Cek batas sebelum menanyakan konfirmasi, supaya pengguna tidak setuju mengganti isi lalu ditolak.
     const limitError = checkLimits(name, text);
     if (limitError) {
-      setImportError(`File tidak dapat dibuka. ${limitError}`);
+      setLocalNotice(`File tidak dapat dibuka. ${limitError}`);
       reset();
       return;
     }
-    setImportError(null);
+    setLocalNotice(null);
     if (content.trim() !== '' && !window.confirm('Ganti isi catatan dengan isi file ini?')) {
       reset();
       return;
@@ -250,12 +246,12 @@ export default function Editor({
         </div>
       </header>
 
-      {(notice ?? importError) && (
+      {(notice ?? localNotice) && (
         <div
           role="alert"
           className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300 md:px-8"
         >
-          {notice ?? importError}
+          {notice ?? localNotice}
         </div>
       )}
 
@@ -283,30 +279,20 @@ export default function Editor({
       )}
 
       <main className={`relative min-h-0 flex-1 ${view === 'preview' ? 'overflow-y-auto bg-white dark:bg-slate-900' : ''}`}>
-        {view === 'preview' ? (
-          <PreviewPane content={content} format={format} />
-        ) : (
-          <>
-            <textarea
-              ref={textareaRef}
-              value={content}
-              onChange={(e) => onContentChange(e.target.value)}
-              readOnly={readonly}
-              spellCheck={false}
-              aria-label={readonly ? 'Isi catatan (hanya baca)' : 'Isi catatan'}
-              placeholder=" "
-              className="peer h-full w-full resize-none bg-white p-6 font-mono text-base leading-relaxed text-slate-800 focus:outline-none dark:bg-slate-900 dark:text-slate-200 md:p-10"
-            />
-            {content === '' && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-6 top-6 hidden font-mono text-base leading-relaxed text-slate-500 dark:text-slate-400 peer-placeholder-shown:block md:left-10 md:top-10"
-              >
-                {readonly ? 'Catatan ini kosong.' : 'Mulai menulis...'}
-              </div>
-            )}
-          </>
-        )}
+        {view === 'preview' && <PreviewPane content={content} format={format} />}
+        {/* Tetap ter-mount saat pratinjau agar riwayat undo dan posisi kursor tidak hilang */}
+        <div className={view === 'preview' ? 'hidden' : 'h-full'}>
+          <CodeEditor
+            ref={editorRef}
+            value={content}
+            onChange={onContentChange}
+            language={format.language}
+            readOnly={readonly}
+            ariaLabel={readonly ? 'Isi catatan (hanya baca)' : 'Isi catatan'}
+            placeholder={readonly ? 'Catatan ini kosong.' : 'Mulai menulis...'}
+            onLimit={(message) => setLocalNotice(message)}
+          />
+        </div>
       </main>
     </div>
   );
