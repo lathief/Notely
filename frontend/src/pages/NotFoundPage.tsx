@@ -11,7 +11,7 @@ export default function NotFoundPage({ message }: { message: string }) {
       </div>
       <h1 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">{message}</h1>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Tautan mungkin salah, atau catatan sudah dihapus.</p>
-      <Link to="/" className={`mt-5 px-4 py-2 text-sm ${btnPrimary}`}>
+      <Link to="/new" className={`mt-5 px-4 py-2 text-sm ${btnPrimary}`}>
         Buat catatan baru
       </Link>
     </div>

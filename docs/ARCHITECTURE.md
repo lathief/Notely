@@ -1,4 +1,4 @@
-# Arsitektur (sampai Phase 1)
+# Arsitektur (sampai Phase 2)
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,29 @@ flowchart LR
 - Validasi ukuran ada di `domain.ValidateNoteInput`, dipakai oleh `usecase.SaveContent` dan oleh reader WebSocket.
 - Handler WebSocket menunggu goroutine penulis selesai sebelum return, karena Fiber mengembalikan `Conn` ke pool saat handler return.
 - Log: JSON ke stdout (`log/slog`). Log akses memakai path tanpa query string agar token WS tidak tercatat.
+
+## Perangkat, daftar catatan, tag, dan pencarian (Phase 2)
+
+```mermaid
+flowchart LR
+  B[Browser] -- "X-Device-ID di setiap request" --> MW[deviceIDMiddleware]
+  MW --> NH[NoteHandler: create / get / verify]
+  MW --> DH[DeviceHandler: /devices/me/*]
+  NH -- "touch (best-effort)" --> DU[DeviceUsecase]
+  DH --> DU
+  DU --> DR[(device_notes)]
+  DU --> TR[(device_note_tags)]
+  DR -- "FK ON DELETE CASCADE" --> N[(notes)]
+  TR -- "FK ON DELETE CASCADE" --> DR
+```
+
+- **Pencatatan:** `NoteHandler` memanggil `DeviceUsecase.Touch` setelah `POST /notes`, `GET /notes/:slug` (hanya catatan tanpa password), dan `POST /notes/:slug/verify` yang berhasil. Kegagalannya hanya masuk log supaya catatan tetap terbuka. Role `EDIT` tidak turun jadi `VIEW`.
+- **Middleware device ID:** header yang tidak valid diperlakukan seperti tidak ada. Hanya grup `/devices/me` yang menolaknya (`400`).
+- **Kepemilikan:** setiap query repository selalu memakai `device_id` dari header, tidak pernah dari parameter. Perangkat lain mendapat `404` untuk catatan/tag milik perangkat ini.
+- **Daftar:** satu query `device_notes JOIN notes` dengan filter kedaluwarsa, filter tag (`EXISTS`), dan pencarian (`LIKE` per istilah), lalu satu query tambahan untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
+- **Pencarian:** istilah dari `domain.SearchTerms` (huruf/angka saja, jadi aman disisipkan sebagai parameter `LIKE`). Catatan berpassword hanya dicocokkan lewat judul dan `snippet`-nya `NULL` (isinya tidak dibuka). Alasan tidak memakai FULLTEXT ada di [DATABASE.md](DATABASE.md#pencarian).
+- **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar (dan pada pemuatan pertama dialihkan ke `/new` bila perangkat belum punya catatan sama sekali), `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
+- **QR:** `QrCode` menggambar matriks dari `qrcode-generator` (level koreksi M) sebagai SVG berisi satu `rect` putih dan satu `path` hitam, tanpa `innerHTML`, dengan zona hening 4 modul. QR selalu hitam di atas putih meski tema gelap, karena pemindai butuh kontras, dan hanya tampil bersamaan dengan kode yang ditampilkan (sama sensitifnya). QR hanya memuat kode apa adanya, bukan tautan: mengimpor dari tautan otomatis akan memungkinkan pihak lain memindahkan perangkat Anda ke kode miliknya dan membaca catatan yang Anda buat sesudahnya. Test membuktikan keterbacaan dengan mendekodenya memakai `jsqr`.
 
 ## Frontend (Phase 1)
 
@@ -57,3 +80,13 @@ flowchart TD
 | Repository dan migrasi | `internal/repository/mysql` | Butuh `TEST_MYSQL_DSN`, jika tidak dilewati. CI memakai service container MySQL 8 |
 | Frontend, logika murni | `frontend/src/lib/*.test.ts`, `src/api/*.test.ts` | Vitest, environment Node |
 | Frontend, hook dan komponen | `frontend/src/**/*.test.tsx` | Vitest + Testing Library, `// @vitest-environment jsdom`. `src/test/setup.ts` men-stub pengukuran teks untuk CodeMirror |
+| E2E | `frontend/e2e/*.spec.ts` | Playwright terhadap stack penuh (nginx + backend + MySQL), 7 skenario. Berurutan (satu worker) karena berbagi satu backend dan satu IP. CI memakai Chromium bawaan, lokal memakai Chrome terpasang. Batas rate dilonggarkan lewat `CREATE_RATE_LIMIT` dan `API_RATE_LIMIT` |
+
+Di CI, job `e2e` (menggantikan job build Docker terpisah) menjalankan `docker compose up --build`, menunggu `/health`, lalu
+`npm run e2e`. Bila gagal, laporan Playwright diunggah sebagai artefak dan log container dicetak.
+
+## Startup backend
+
+`cmd/api/main.go` mencoba koneksi MySQL hingga 30 kali dengan jeda 2 detik (`retry`), lalu menjalankan migrasi sekali.
+Hanya koneksi yang diulang karena kegagalan migrasi bukan masalah sementara. Ini menutup balapan boot pertama: healthcheck
+MySQL bisa lulus saat server inisialisasi sementara masih berjalan, lalu MySQL restart sebentar.

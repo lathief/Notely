@@ -28,6 +28,7 @@ services:
       PROXY_HEADER: "X-Real-IP"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
       CREATE_RATE_LIMIT: "${CREATE_RATE_LIMIT:-}"
+      API_RATE_LIMIT: "${API_RATE_LIMIT:-}"
     depends_on:
       db:
         condition: service_healthy

@@ -22,7 +22,7 @@ const (
 
 	defaultCreatePerMinute = 10
 	verifyPerMinute        = 10
-	apiPerMinute           = 60
+	defaultAPIPerMinute    = 60
 )
 
 type Options struct {
@@ -33,10 +33,12 @@ type Options struct {
 	ProxyHeader string
 	// CreateLimitPerMinute: batas POST /notes per IP per menit. 0 = default (10).
 	CreateLimitPerMinute int
+	// APILimitPerMinute: batas semua /api/v1/notes/* per IP per menit. 0 = default (60).
+	APILimitPerMinute int
 }
 
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
-func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
+func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName:               "Notely API v1",
 		BodyLimit:             maxBodyBytes,
@@ -48,9 +50,36 @@ func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
 	if len(opts.AllowedOrigins) > 0 {
 		app.Use(cors.New(cors.Config{AllowOrigins: strings.Join(opts.AllowedOrigins, ",")}))
 	}
-	app.Use("/api/v1/notes", rateLimit(apiPerMinute, nil))
-	RegisterRoutes(app, uc, hub, opts)
+	apiLimit := opts.APILimitPerMinute
+	if apiLimit <= 0 {
+		apiLimit = defaultAPIPerMinute
+	}
+	app.Use("/api/v1/notes", rateLimit(apiLimit, nil))
+	app.Use("/api/v1", deviceIDMiddleware)
+	registerDeviceRoutes(app, devices)
+	RegisterRoutes(app, uc, devices, hub, opts)
 	return app
+}
+
+const (
+	deviceHeader = "X-Device-ID"
+	deviceKey    = "device_id"
+)
+
+// deviceIDMiddleware menyimpan device ID yang valid di Locals. Header yang tidak valid diperlakukan seperti tidak ada,
+// jadi endpoint catatan tetap berfungsi dan hanya endpoint /devices yang menolaknya.
+func deviceIDMiddleware(c *fiber.Ctx) error {
+	if raw := c.Get(deviceHeader); raw != "" {
+		if id, err := domain.NormalizeDeviceID(raw); err == nil {
+			c.Locals(deviceKey, id)
+		}
+	}
+	return c.Next()
+}
+
+func deviceOf(c *fiber.Ctx) string {
+	id, _ := c.Locals(deviceKey).(string)
+	return id
 }
 
 // accessLog sengaja memakai c.Path() (tanpa query) agar token WebSocket tidak masuk log.

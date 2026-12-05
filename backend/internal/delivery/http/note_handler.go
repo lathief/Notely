@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"notely/internal/delivery/ws"
@@ -15,14 +16,26 @@ import (
 )
 
 type NoteHandler struct {
-	uc     *usecase.NoteUsecase
-	hub    *ws.Hub
-	signer *wstoken.Signer
+	uc      *usecase.NoteUsecase
+	devices *usecase.DeviceUsecase
+	hub     *ws.Hub
+	signer  *wstoken.Signer
 }
 
-func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) {
+// touch mencatat catatan ke daftar perangkat. Kegagalan hanya dicatat di log: catatan tetap harus bisa dibuka.
+func (h *NoteHandler) touch(c *fiber.Ctx, note *domain.Note) {
+	id := deviceOf(c)
+	if id == "" {
+		return
+	}
+	if err := h.devices.Touch(c.Context(), id, note); err != nil {
+		slog.Warn("gagal mencatat catatan ke daftar perangkat", "err", err)
+	}
+}
+
+func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) {
 	signer := wstoken.NewSigner(10 * time.Minute)
-	h := &NoteHandler{uc: uc, hub: hub, signer: signer}
+	h := &NoteHandler{uc: uc, devices: devices, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
 	createLimit := opts.CreateLimitPerMinute
@@ -58,6 +71,7 @@ func (h *NoteHandler) CreateNote(c *fiber.Ctx) error {
 	if err != nil {
 		return internalError(c, err)
 	}
+	h.touch(c, note)
 	return c.Status(fiber.StatusCreated).JSON(note)
 }
 
@@ -77,6 +91,9 @@ func (h *NoteHandler) GetNote(c *fiber.Ctx) error {
 	// State content hanya diberikan lewat WebSocket setelah password terverifikasi
 	if note.IsProtected {
 		note.Content = ""
+	} else {
+		// Catatan berpassword baru dicatat setelah /verify berhasil
+		h.touch(c, note)
 	}
 	return c.JSON(note)
 }
@@ -99,6 +116,7 @@ func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 	if err != nil || note == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ditemukan"})
 	}
+	h.touch(c, note)
 	if note.IsProtected {
 		note.Content = ""
 	}

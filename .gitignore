@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 frontend/dist/
+# Artefak Playwright
+frontend/playwright-report/
+frontend/test-results/
 
 # Go build output
 backend/api
