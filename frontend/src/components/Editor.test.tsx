@@ -30,6 +30,14 @@ describe('Editor', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('toolbar Markdown tampil untuk catatan Markdown dan teks, tidak untuk JSON', () => {
+    const { rerender } = render(<Editor {...baseProps} title="a.md" />);
+    expect(screen.getByLabelText('Tebal')).toBeTruthy();
+    rerender(<Editor {...baseProps} title="a.json" content="{}" />);
+    expect(screen.queryByLabelText('Tebal')).toBeNull();
+    expect(screen.getByLabelText('Urungkan')).toBeTruthy();
+  });
+
   it('mode hanya-baca menyembunyikan tombol Bagikan dan Buka file', () => {
     render(<Editor {...baseProps} accessMode="VIEW" />);
     expect(screen.queryByText('Bagikan')).toBeNull();

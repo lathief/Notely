@@ -1,13 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Annotation, Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
+import { Annotation, Compartment, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
+  type KeyBinding,
   lineNumbers,
   placeholder as placeholderExt,
 } from '@codemirror/view';
@@ -31,10 +32,15 @@ interface Props {
   placeholder?: string;
   /** Dipanggil saat pengetikan atau tempel ditolak karena melewati batas ukuran. */
   onLimit?: (message: string) => void;
+  /** Pintasan tambahan (mis. Ctrl+B untuk Markdown). Didahulukan dari keymap bawaan. */
+  extraKeymap?: readonly KeyBinding[];
 }
 
 // Transaksi bertanda ini berasal dari prop `value` (kolaborator, impor), bukan pengetikan pengguna.
 const external = Annotation.define<boolean>();
+
+const shortcutsExtension = (bindings?: readonly KeyBinding[]): Extension =>
+  bindings ? Prec.high(keymap.of(bindings)) : [];
 
 const baseTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '16px' },
@@ -72,12 +78,17 @@ const darkTheme: Extension = [
 ];
 
 const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
-  { value, onChange, language, readOnly, ariaLabel, placeholder, onLimit },
+  { value, onChange, language, readOnly, ariaLabel, placeholder, onLimit, extraKeymap },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const compartments = useRef({ language: new Compartment(), theme: new Compartment(), readOnly: new Compartment() });
+  const compartments = useRef({
+    language: new Compartment(),
+    theme: new Compartment(),
+    readOnly: new Compartment(),
+    shortcuts: new Compartment(),
+  });
   // Callback terbaru tanpa membuat ulang editor
   const latest = useRef({ onChange, onLimit });
   latest.current = { onChange, onLimit };
@@ -114,6 +125,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
           limitFilter,
           baseTheme,
           c.theme.of(dark ? darkTheme : lightTheme),
+          c.shortcuts.of(shortcutsExtension(extraKeymap)),
           c.language.of([]),
           c.readOnly.of(EditorState.readOnly.of(readOnly)),
           EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
@@ -150,6 +162,10 @@ const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
       effects: compartments.current.theme.reconfigure(dark ? darkTheme : lightTheme),
     });
   }, [dark]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: compartments.current.shortcuts.reconfigure(shortcutsExtension(extraKeymap)) });
+  }, [extraKeymap]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

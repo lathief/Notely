@@ -4,8 +4,9 @@ import type { SyncStatus } from '../hooks/useCollabNote';
 import { checkLimits, MAX_TITLE_CHARS } from '../lib/limits';
 import { detectFormat, downloadFileName, IMPORT_ACCEPT } from '../lib/noteFormat';
 import { btnGhost, btnPrimary } from '../lib/ui';
-import { EditorSelection } from '@codemirror/state';
+import { markdownKeymap } from '../lib/markdownCommands';
 import CodeEditor, { type CodeEditorHandle } from './CodeEditor';
+import EditorToolbar from './EditorToolbar';
 import PreviewPane from './PreviewPane';
 import ThemeToggle from './ThemeToggle';
 
@@ -39,10 +40,6 @@ const SYNC_COLOR: Record<SyncStatus, string> = {
   OFFLINE: 'bg-rose-500',
 };
 
-const MD_BUTTON =
-  'rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 ' +
-  'dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800';
-
 type ViewMode = 'edit' | 'preview';
 
 export default function Editor({
@@ -67,6 +64,9 @@ export default function Editor({
   const autoPreviewed = useRef(false);
   const readonly = accessMode !== 'EDIT';
   const format = detectFormat(title, content);
+  const editable = !readonly && view === 'edit';
+  // Catatan teks polos ikut mendapat alat Markdown: format baru terdeteksi setelah isinya mulai berbentuk Markdown.
+  const markdownTools = format.id === 'markdown' || format.id === 'text';
 
   useEffect(() => {
     if (!copied) return;
@@ -86,32 +86,6 @@ export default function Editor({
     autoPreviewed.current = true;
     if (format.id !== 'text') setView('preview');
   }, [readonly, content, format.id]);
-
-  // Toolbar sederhana yang bekerja langsung pada EditorView (diganti toolbar lengkap di Task 6)
-  const wrapSelection = (before: string, after: string) => {
-    const view = editorRef.current?.getView();
-    if (readonly || !view) return;
-    view.dispatch(
-      view.state.changeByRange((range) => ({
-        changes: [
-          { from: range.from, insert: before },
-          { from: range.to, insert: after },
-        ],
-        range: EditorSelection.range(range.from + before.length, range.to + before.length),
-      })),
-    );
-    view.focus();
-  };
-
-  const insertLine = (prefix: string) => {
-    const view = editorRef.current?.getView();
-    if (readonly || !view) return;
-    const pos = view.state.selection.main.head;
-    const needsNewline = pos > 0 && view.state.doc.sliceString(pos - 1, pos) !== '\n';
-    const insert = `${needsNewline ? '\n' : ''}${prefix}`;
-    view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
-    view.focus();
-  };
 
   const copyContent = async () => {
     try {
@@ -218,23 +192,6 @@ export default function Editor({
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {!readonly && (
-              <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept={IMPORT_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => void importFile(e.target.files?.[0])}
-                />
-                <button onClick={() => fileRef.current?.click()} className={btnGhost}>
-                  Buka file
-                </button>
-              </>
-            )}
-            <button onClick={downloadContent} className={btnGhost}>
-              Unduh
-            </button>
             <button onClick={onCreateNew} className={btnGhost}>
               Buat catatan
             </button>
@@ -255,28 +212,23 @@ export default function Editor({
         </div>
       )}
 
-      {!readonly && view === 'edit' && (
-        <div className="flex gap-2 border-b border-slate-100 px-4 py-2 text-xs dark:border-slate-800 md:px-8">
-          <button onClick={() => wrapSelection('**', '**')} className={`${MD_BUTTON} font-bold`}>
-            B
-          </button>
-          <button onClick={() => wrapSelection('*', '*')} className={`${MD_BUTTON} italic`}>
-            I
-          </button>
-          <button onClick={() => wrapSelection('`', '`')} className={`${MD_BUTTON} font-mono`}>
-            {'<>'}
-          </button>
-          <button onClick={() => insertLine('- ')} className={MD_BUTTON}>
-            List
-          </button>
-          <button onClick={() => insertLine('## ')} className={MD_BUTTON}>
-            H2
-          </button>
-          <button onClick={() => insertLine('```\n')} className={`${MD_BUTTON} font-mono`}>
-            Kode
-          </button>
-        </div>
+      {!readonly && (
+        <input
+          ref={fileRef}
+          type="file"
+          accept={IMPORT_ACCEPT}
+          className="hidden"
+          aria-label="Pilih file untuk dibuka"
+          onChange={(e) => void importFile(e.target.files?.[0])}
+        />
       )}
+      <EditorToolbar
+        getView={() => editorRef.current?.getView() ?? null}
+        editable={editable}
+        markdown={markdownTools}
+        onOpenFile={readonly ? undefined : () => fileRef.current?.click()}
+        onDownload={downloadContent}
+      />
 
       <main className={`relative min-h-0 flex-1 ${view === 'preview' ? 'overflow-y-auto bg-white dark:bg-slate-900' : ''}`}>
         {view === 'preview' && <PreviewPane content={content} format={format} />}
@@ -291,6 +243,7 @@ export default function Editor({
             ariaLabel={readonly ? 'Isi catatan (hanya baca)' : 'Isi catatan'}
             placeholder={readonly ? 'Catatan ini kosong.' : 'Mulai menulis...'}
             onLimit={(message) => setLocalNotice(message)}
+            extraKeymap={editable && markdownTools ? markdownKeymap : undefined}
           />
         </div>
       </main>

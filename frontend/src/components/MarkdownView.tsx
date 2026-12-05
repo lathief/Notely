@@ -6,6 +6,7 @@ const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s*>\s?/;
 const UL_ITEM = /^\s*[-*+]\s+(.*)$/;
 const OL_ITEM = /^\s*\d+[.)]\s+(.*)$/;
+const TASK_ITEM = /^\[([ xX])\]\s+(.*)$/;
 const TABLE_SEPARATOR = /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/;
 
 const INLINE_SOURCE = '(`[^`]+`)|(\\*\\*[^*]+\\*\\*)|(__[^_]+__)|(~~[^~]+~~)|(\\*[^*\\n]+\\*)|(_[^_\\n]+_)|(\\[([^\\]]+)\\]\\(([^)\\s]+)\\))';
@@ -235,9 +236,21 @@ export function renderMarkdown(source: string): ReactNode[] {
         items.push(item[1]);
         i += 1;
       }
-      const itemNodes = items.map((item, idx) => (
-        <li key={idx} className="my-1 leading-7 text-slate-700 dark:text-slate-300">{renderInline(item, `li${idx}`)}</li>
-      ));
+      const itemNodes = items.map((item, idx) => {
+        const task = !ordered ? TASK_ITEM.exec(item) : null;
+        if (task) {
+          const done = task[1] !== ' ';
+          return (
+            <li key={idx} className="-ml-5 my-1 flex list-none items-start gap-2 leading-7 text-slate-700 dark:text-slate-300">
+              <input type="checkbox" checked={done} readOnly disabled aria-label={done ? 'Selesai' : 'Belum selesai'} className="mt-2" />
+              <span className={done ? 'text-slate-500 line-through dark:text-slate-500' : ''}>{renderInline(task[2], `li${idx}`)}</span>
+            </li>
+          );
+        }
+        return (
+          <li key={idx} className="my-1 leading-7 text-slate-700 dark:text-slate-300">{renderInline(item, `li${idx}`)}</li>
+        );
+      });
       blocks.push(
         ordered ? (
           <ol key={`o${blocks.length}`} className="my-3 list-decimal space-y-0.5 pl-6">{itemNodes}</ol>
