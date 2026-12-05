@@ -47,6 +47,25 @@ describe('api error handling', () => {
     expect(urls).toEqual(['/api/v1/devices/me/notes', '/api/v1/devices/me/notes?limit=20&offset=40']);
   });
 
+  it('listDeviceNotes menyertakan tag, addTag/removeTag/listTags memakai endpoint yang benar', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.listDeviceNotes({ tag: 'kerja' });
+    await api.addTag('n 1', 'Kerja');
+    await api.removeTag('n1', 'a b');
+    await api.listTags();
+    const calls = fetchMock.mock.calls.map((c) => c as unknown as [string, RequestInit]);
+    expect(calls.map(([u]) => u)).toEqual([
+      '/api/v1/devices/me/notes?tag=kerja',
+      '/api/v1/devices/me/notes/n%201/tags',
+      '/api/v1/devices/me/notes/n1/tags/a%20b',
+      '/api/v1/devices/me/tags',
+    ]);
+    expect(calls[1][1].method).toBe('POST');
+    expect(calls[1][1].body).toBe('{"tag":"Kerja"}');
+    expect(calls[2][1].method).toBe('DELETE');
+  });
+
   it('removeDeviceNote memakai DELETE dan menerima 204 tanpa body', async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);

@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import NoteList from '../components/NoteList';
 import ThemeToggle from '../components/ThemeToggle';
+import { normalizeTag } from '../lib/tags';
 import { btnPrimary, pageBg } from '../lib/ui';
-import type { DeviceNoteItem } from '../types/device';
+import type { DeviceNoteItem, TagCount } from '../types/device';
 
 const PAGE_SIZE = 20;
 
@@ -13,15 +14,25 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Te
 export default function HomePage() {
   const [items, setItems] = useState<DeviceNoteItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [tags, setTags] = useState<TagCount[]>([]);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const loadTags = useCallback(async () => {
+    try {
+      setTags((await api.listTags()).tags);
+    } catch {
+      /* daftar tag hanya pelengkap filter; kegagalannya tidak menghalangi daftar catatan */
+    }
+  }, []);
+
+  const load = useCallback(async (tag: string | null) => {
     setLoading(true);
     setError(null);
     try {
-      const page = await api.listDeviceNotes({ limit: PAGE_SIZE });
+      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, tag: tag ?? undefined });
       setItems(page.items);
       setTotal(page.total);
     } catch (err) {
@@ -32,14 +43,18 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(activeTag);
+  }, [load, activeTag]);
+
+  useEffect(() => {
+    void loadTags();
+  }, [loadTags]);
 
   const loadMore = async () => {
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, offset: items.length });
+      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, offset: items.length, tag: activeTag ?? undefined });
       setItems((prev) => [...prev, ...page.items.filter((n) => !prev.some((p) => p.note_id === n.note_id))]);
       setTotal(page.total);
     } catch (err) {
@@ -58,10 +73,65 @@ export default function HomePage() {
       await api.removeDeviceNote(item.note_id);
       setItems((prev) => prev.filter((n) => n.note_id !== item.note_id));
       setTotal((t) => Math.max(0, t - 1));
+      void loadTags();
     } catch (err) {
       setError(errorMessage(err));
     }
   };
+
+  const updateTags = (noteId: string, update: (tags: string[]) => string[]) =>
+    setItems((prev) => prev.map((n) => (n.note_id === noteId ? { ...n, tags: update(n.tags) } : n)));
+
+  /** Mengembalikan true bila tag berhasil ditambahkan (supaya kolom isian ditutup). */
+  const addTag = async (item: DeviceNoteItem, raw: string): Promise<boolean> => {
+    if (normalizeTag(raw) === null) {
+      setError("Tag tidak valid: 1-32 karakter huruf, angka, '-' atau '_'");
+      return false;
+    }
+    try {
+      const { tag } = await api.addTag(item.note_id, raw);
+      setError(null);
+      updateTags(item.note_id, (t) => (t.includes(tag) ? t : [...t, tag].sort()));
+      void loadTags();
+      return true;
+    } catch (err) {
+      setError(errorMessage(err));
+      return false;
+    }
+  };
+
+  const removeTag = async (item: DeviceNoteItem, tag: string) => {
+    try {
+      await api.removeTag(item.note_id, tag);
+      updateTags(item.note_id, (t) => t.filter((x) => x !== tag));
+      if (activeTag === tag) {
+        // catatan ini tidak lagi cocok dengan filter yang aktif
+        setItems((prev) => prev.filter((n) => n.note_id !== item.note_id));
+        setTotal((t) => Math.max(0, t - 1));
+      }
+      void loadTags();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const filterByTag = (tag: string | null) => setActiveTag((current) => (current === tag ? null : tag));
+
+  const chip = (label: string, active: boolean, onClick: () => void, key?: string) => (
+    <button
+      key={key ?? label}
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full px-3 py-1 text-xs font-medium ${
+        active
+          ? 'bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900'
+          : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-800'
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className={`min-h-screen ${pageBg}`}>
@@ -81,6 +151,13 @@ export default function HomePage() {
       <main className="mx-auto max-w-3xl px-4 py-6">
         <h2 className="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-300">Catatan di perangkat ini</h2>
 
+        {tags.length > 0 && (
+          <div role="group" aria-label="Filter tag" className="mb-4 flex flex-wrap gap-2">
+            {chip('Semua', activeTag === null, () => setActiveTag(null))}
+            {tags.map((t) => chip(`${t.tag} (${t.count})`, activeTag === t.tag, () => filterByTag(t.tag), t.tag))}
+          </div>
+        )}
+
         {error && (
           <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950 dark:text-rose-300">
             {error}
@@ -92,15 +169,19 @@ export default function HomePage() {
         ) : items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Belum ada catatan. Catatan yang Anda buat atau buka di perangkat ini akan muncul di sini.
+              {activeTag
+                ? `Tidak ada catatan bertag "${activeTag}".`
+                : 'Belum ada catatan. Catatan yang Anda buat atau buka di perangkat ini akan muncul di sini.'}
             </p>
-            <Link to="/new" className={`mt-4 inline-block px-4 py-2 text-sm ${btnPrimary}`}>
-              Buat catatan pertama
-            </Link>
+            {!activeTag && (
+              <Link to="/new" className={`mt-4 inline-block px-4 py-2 text-sm ${btnPrimary}`}>
+                Buat catatan pertama
+              </Link>
+            )}
           </div>
         ) : (
           <>
-            <NoteList items={items} onRemove={remove} />
+            <NoteList items={items} onRemove={remove} onAddTag={addTag} onRemoveTag={removeTag} onFilterTag={filterByTag} />
             {items.length < total && (
               <button
                 type="button"

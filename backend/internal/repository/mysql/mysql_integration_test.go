@@ -64,7 +64,7 @@ func TestMigrateUpDown(t *testing.T) {
 			t.Fatalf("up #%d: %v", i+1, err)
 		}
 	}
-	for _, table := range []string{"notes", "device_notes"} {
+	for _, table := range []string{"notes", "device_notes", "device_note_tags"} {
 		if !tableExists(t, db, table) {
 			t.Fatalf("tabel %s tidak dibuat", table)
 		}
@@ -77,7 +77,7 @@ func TestMigrateUpDown(t *testing.T) {
 	if err := m.Down(); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	for _, table := range []string{"notes", "device_notes"} {
+	for _, table := range []string{"notes", "device_notes", "device_note_tags"} {
 		if tableExists(t, db, table) {
 			t.Fatalf("tabel %s seharusnya terhapus setelah down", table)
 		}
@@ -245,6 +245,90 @@ func TestDeviceNoteListAndRemove(t *testing.T) {
 	}
 	if _, err := notes.FindBySlug(ctx, "e-n1"); err != nil {
 		t.Fatalf("catatan tidak boleh terhapus: %v", err)
+	}
+}
+
+func TestDeviceNoteTags(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+	const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+	for _, id := range []string{"n1", "n2", "n3"} {
+		if err := notes.Create(ctx, &domain.Note{ID: id, EditSlug: "e-" + id, ViewSlug: "v-" + id, Title: id, Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := devices.Touch(ctx, dev, id, domain.AccessModeEdit); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// tidak ada di daftar perangkat: ditolak sebagai ErrNotInList (bukan diam-diam diabaikan)
+	if err := devices.AddTag(ctx, other, "n1", "x1"); !errors.Is(err, domain.ErrNotInList) {
+		t.Fatalf("AddTag perangkat lain: want ErrNotInList, got %v", err)
+	}
+	if err := devices.RemoveTag(ctx, other, "n1", "x1"); !errors.Is(err, domain.ErrNotInList) {
+		t.Fatalf("RemoveTag perangkat lain: want ErrNotInList, got %v", err)
+	}
+
+	for _, add := range [][2]string{{"n1", "kerja"}, {"n1", "kerja"}, {"n1", "urgent"}, {"n2", "kerja"}, {"n3", "pribadi"}} {
+		if err := devices.AddTag(ctx, dev, add[0], add[1]); err != nil {
+			t.Fatalf("AddTag %v: %v", add, err)
+		}
+	}
+	if tags, _ := devices.NoteTags(ctx, dev, "n1"); len(tags) != 2 || tags[0] != "kerja" || tags[1] != "urgent" {
+		t.Fatalf("NoteTags n1 = %v (idempoten dan terurut)", tags)
+	}
+
+	items, total, err := devices.List(ctx, dev, domain.ListFilter{Tag: "kerja", Limit: 10})
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("filter kerja: total=%d items=%d err=%v", total, len(items), err)
+	}
+	for _, it := range items {
+		if len(it.Tags) == 0 {
+			t.Fatalf("Tags harus terisi: %+v", it)
+		}
+	}
+	all, _, _ := devices.List(ctx, dev, domain.ListFilter{Limit: 10})
+	for _, it := range all {
+		if it.Tags == nil {
+			t.Fatalf("Tags tidak boleh nil (JSON harus []): %+v", it)
+		}
+	}
+
+	// n2 kedaluwarsa: tidak dihitung dan tidak tampil
+	past := time.Now().Add(-time.Hour)
+	if err := notes.UpdateSettings(ctx, "n2", nil, &past); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := devices.ListTags(ctx, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.TagCount{{Tag: "kerja", Count: 1}, {Tag: "pribadi", Count: 1}, {Tag: "urgent", Count: 1}}
+	if len(counts) != len(want) {
+		t.Fatalf("counts = %+v, want %+v", counts, want)
+	}
+	for i := range want {
+		if counts[i] != want[i] {
+			t.Fatalf("counts[%d] = %+v, want %+v", i, counts[i], want[i])
+		}
+	}
+
+	// melepas catatan dari daftar menghapus tag-nya (CASCADE)
+	if err := devices.Remove(ctx, dev, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	if tags, _ := devices.NoteTags(ctx, dev, "n1"); len(tags) != 0 {
+		t.Fatalf("tag n1 seharusnya terhapus: %v", tags)
+	}
+	if err := devices.RemoveTag(ctx, dev, "n3", "tidak-ada"); err != nil {
+		t.Fatalf("RemoveTag untuk tag yang tidak ada harus idempoten: %v", err)
 	}
 }
 

@@ -10,6 +10,12 @@ export interface DeviceNoteItem {
   expires_at: string | null;
   last_edited_at: string;
   last_opened_at: string;
+  tags: string[];
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
 }
 
 export interface DeviceNotePage {

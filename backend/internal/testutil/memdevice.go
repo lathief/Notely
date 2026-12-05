@@ -19,11 +19,78 @@ type DeviceEntry struct {
 type MemDeviceRepo struct {
 	mu      sync.Mutex
 	Entries map[string]DeviceEntry // key: deviceID + "|" + noteID
+	Tags    map[string]map[string]bool
 	Notes   *MemRepo
 }
 
 func NewMemDeviceRepo(notes *MemRepo) *MemDeviceRepo {
-	return &MemDeviceRepo{Entries: map[string]DeviceEntry{}, Notes: notes}
+	return &MemDeviceRepo{Entries: map[string]DeviceEntry{}, Tags: map[string]map[string]bool{}, Notes: notes}
+}
+
+func (r *MemDeviceRepo) sortedTags(k string) []string {
+	tags := []string{}
+	for t := range r.Tags[k] {
+		tags = append(tags, t)
+	}
+	sort.Strings(tags)
+	return tags
+}
+
+func (r *MemDeviceRepo) NoteTags(_ context.Context, deviceID, noteID string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sortedTags(key(deviceID, noteID)), nil
+}
+
+func (r *MemDeviceRepo) AddTag(_ context.Context, deviceID, noteID, tag string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(deviceID, noteID)
+	if _, ok := r.Entries[k]; !ok {
+		return domain.ErrNotInList
+	}
+	if r.Tags[k] == nil {
+		r.Tags[k] = map[string]bool{}
+	}
+	r.Tags[k][tag] = true
+	return nil
+}
+
+func (r *MemDeviceRepo) RemoveTag(_ context.Context, deviceID, noteID, tag string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(deviceID, noteID)
+	if _, ok := r.Entries[k]; !ok {
+		return domain.ErrNotInList
+	}
+	delete(r.Tags[k], tag)
+	return nil
+}
+
+func (r *MemDeviceRepo) ListTags(_ context.Context, deviceID string) ([]domain.TagCount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts := map[string]int{}
+	for k, tags := range r.Tags {
+		dev, noteID, _ := strings.Cut(k, "|")
+		if n := r.Notes.ByID(noteID); dev != deviceID || n == nil || n.IsExpired() {
+			continue
+		}
+		for t := range tags {
+			counts[t]++
+		}
+	}
+	out := []domain.TagCount{}
+	for t, c := range counts {
+		out = append(out, domain.TagCount{Tag: t, Count: c})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Tag < out[j].Tag
+	})
+	return out, nil
 }
 
 func key(deviceID, noteID string) string { return deviceID + "|" + noteID }
@@ -57,7 +124,12 @@ func (r *MemDeviceRepo) List(_ context.Context, deviceID string, f domain.ListFi
 		if e.Role == domain.AccessModeEdit {
 			slug = n.EditSlug
 		}
+		tags := r.sortedTags(k)
+		if f.Tag != "" && !r.Tags[k][f.Tag] {
+			continue
+		}
 		all = append(all, domain.DeviceNoteItem{
+			Tags:   tags,
 			NoteID: n.ID, Slug: slug, Role: e.Role, Title: n.Title,
 			IsProtected: n.PasswordHash != nil && *n.PasswordHash != "",
 			ExpiresAt:   n.ExpiresAt, LastEditedAt: n.LastEditedAt, LastOpenedAt: e.LastOpenedAt,
@@ -82,6 +154,7 @@ func (r *MemDeviceRepo) Remove(_ context.Context, deviceID, noteID string) error
 		return domain.ErrNotInList
 	}
 	delete(r.Entries, key(deviceID, noteID))
+	delete(r.Tags, key(deviceID, noteID)) // meniru ON DELETE CASCADE
 	return nil
 }
 
