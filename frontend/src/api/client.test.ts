@@ -30,6 +30,14 @@ describe('api error handling', () => {
     await expect(api.getNote('x')).rejects.toMatchObject({ status: 502, message: 'Terjadi kesalahan pada server' });
   });
 
+  it('menyertakan header X-Device-ID berformat UUID pada setiap permintaan', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.getNote('x');
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers['X-Device-ID']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
   it('mengembalikan body JSON bila sukses', async () => {
     stubFetch('{"status":"SETTINGS_UPDATED"}', 200);
     await expect(api.updateSettings('e', { ttl_hours: 0 })).resolves.toEqual({ status: 'SETTINGS_UPDATED' });

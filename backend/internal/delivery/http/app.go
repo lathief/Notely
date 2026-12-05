@@ -36,7 +36,7 @@ type Options struct {
 }
 
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
-func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
+func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName:               "Notely API v1",
 		BodyLimit:             maxBodyBytes,
@@ -49,8 +49,30 @@ func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
 		app.Use(cors.New(cors.Config{AllowOrigins: strings.Join(opts.AllowedOrigins, ",")}))
 	}
 	app.Use("/api/v1/notes", rateLimit(apiPerMinute, nil))
-	RegisterRoutes(app, uc, hub, opts)
+	app.Use("/api/v1", deviceIDMiddleware)
+	RegisterRoutes(app, uc, devices, hub, opts)
 	return app
+}
+
+const (
+	deviceHeader = "X-Device-ID"
+	deviceKey    = "device_id"
+)
+
+// deviceIDMiddleware menyimpan device ID yang valid di Locals. Header yang tidak valid diperlakukan seperti tidak ada,
+// jadi endpoint catatan tetap berfungsi dan hanya endpoint /devices yang menolaknya.
+func deviceIDMiddleware(c *fiber.Ctx) error {
+	if raw := c.Get(deviceHeader); raw != "" {
+		if id, err := domain.NormalizeDeviceID(raw); err == nil {
+			c.Locals(deviceKey, id)
+		}
+	}
+	return c.Next()
+}
+
+func deviceOf(c *fiber.Ctx) string {
+	id, _ := c.Locals(deviceKey).(string)
+	return id
 }
 
 // accessLog sengaja memakai c.Path() (tanpa query) agar token WebSocket tidak masuk log.

@@ -25,12 +25,47 @@ func newApp(t *testing.T) (*fiber.App, *domain.Note) {
 
 func newAppOpts(t *testing.T, opts httpd.Options) (*fiber.App, *domain.Note) {
 	t.Helper()
-	uc := usecase.NewNoteUsecase(testutil.NewMemRepo())
+	e := newEnv(t, opts)
+	return e.app, e.note
+}
+
+// env memberi akses ke repository fake supaya test bisa memeriksa efek samping.
+type env struct {
+	app     *fiber.App
+	note    *domain.Note
+	notes   *testutil.MemRepo
+	devices *testutil.MemDeviceRepo
+	uc      *usecase.NoteUsecase
+}
+
+func newEnv(t *testing.T, opts httpd.Options) *env {
+	t.Helper()
+	notes := testutil.NewMemRepo()
+	devices := testutil.NewMemDeviceRepo(notes)
+	uc := usecase.NewNoteUsecase(notes)
 	note, err := uc.CreateNote(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httpd.NewApp(uc, ws.NewHub(uc), opts), note
+	app := httpd.NewApp(uc, usecase.NewDeviceUsecase(devices), ws.NewHub(uc), opts)
+	return &env{app: app, note: note, notes: notes, devices: devices, uc: uc}
+}
+
+const testDevice = "123e4567-e89b-12d3-a456-426614174000"
+
+// doAs seperti do tetapi menyertakan header X-Device-ID (kosong = tanpa header).
+func doAs(t *testing.T, app *fiber.App, device, method, path, body string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if device != "" {
+		req.Header.Set("X-Device-ID", device)
+	}
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
 }
 
 func isProtected(t *testing.T, app *fiber.App, slug string) bool {

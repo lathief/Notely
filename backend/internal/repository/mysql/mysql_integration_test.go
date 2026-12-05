@@ -64,8 +64,10 @@ func TestMigrateUpDown(t *testing.T) {
 			t.Fatalf("up #%d: %v", i+1, err)
 		}
 	}
-	if !tableExists(t, db, "notes") {
-		t.Fatal("tabel notes tidak dibuat")
+	for _, table := range []string{"notes", "device_notes"} {
+		if !tableExists(t, db, table) {
+			t.Fatalf("tabel %s tidak dibuat", table)
+		}
 	}
 
 	m, err := newMigrator(db.DB)
@@ -75,8 +77,10 @@ func TestMigrateUpDown(t *testing.T) {
 	if err := m.Down(); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if tableExists(t, db, "notes") {
-		t.Fatal("tabel notes seharusnya terhapus setelah down")
+	for _, table := range []string{"notes", "device_notes"} {
+		if tableExists(t, db, table) {
+			t.Fatalf("tabel %s seharusnya terhapus setelah down", table)
+		}
 	}
 }
 
@@ -92,6 +96,67 @@ func TestMigrateOnLegacyDatabase(t *testing.T) {
 	}
 	if err := Migrate(db.DB); err != nil {
 		t.Fatalf("migrasi di DB lama gagal: %v", err)
+	}
+}
+
+func TestDeviceNoteTouch(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+
+	if err := notes.Create(ctx, &domain.Note{ID: "n1", EditSlug: "e1", ViewSlug: "v1", Title: "T", Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	row := func() (role string, opened time.Time) {
+		t.Helper()
+		if err := db.QueryRow("SELECT role, last_opened_at FROM device_notes WHERE device_id = ? AND note_id = 'n1'", dev).Scan(&role, &opened); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	if err := devices.Touch(ctx, dev, "n1", domain.AccessModeView); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := row(); role != "VIEW" {
+		t.Fatalf("role = %s, want VIEW", role)
+	}
+
+	// naik ke EDIT, lalu tidak turun lagi, dan hanya ada satu baris
+	if err := devices.Touch(ctx, dev, "n1", domain.AccessModeEdit); err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.Touch(ctx, dev, "n1", domain.AccessModeView); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := row(); role != "EDIT" {
+		t.Fatalf("role = %s, want EDIT", role)
+	}
+	var count int
+	if err := db.Get(&count, "SELECT COUNT(*) FROM device_notes"); err != nil || count != 1 {
+		t.Fatalf("count=%d err=%v, want 1", count, err)
+	}
+
+	// catatan kedaluwarsa dihapus worker: relasinya ikut terhapus (ON DELETE CASCADE)
+	past := time.Now().Add(-time.Hour)
+	if err := notes.UpdateSettings(ctx, "n1", nil, &past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notes.DeleteExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&count, "SELECT COUNT(*) FROM device_notes"); err != nil || count != 0 {
+		t.Fatalf("relasi seharusnya ikut terhapus: count=%d err=%v", count, err)
+	}
+
+	// relasi ke catatan yang tidak ada ditolak oleh foreign key
+	if err := devices.Touch(ctx, dev, "tidak-ada", domain.AccessModeEdit); err == nil {
+		t.Fatal("harus gagal untuk note_id yang tidak ada")
 	}
 }
 

@@ -41,13 +41,14 @@ func main() {
 
 	noteRepo := mysql.NewNoteMySQLRepository(db)
 	noteUC := usecase.NewNoteUsecase(noteRepo)
+	deviceUC := usecase.NewDeviceUsecase(mysql.NewDeviceNoteMySQLRepository(db))
 	wsHub := ws.NewHub(noteUC)
 
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	go worker.StartCleanupWorker(workerCtx, noteRepo, 15*time.Minute)
 
-	app := httpDelivery.NewApp(noteUC, wsHub, httpDelivery.Options{
+	app := httpDelivery.NewApp(noteUC, deviceUC, wsHub, httpDelivery.Options{
 		AllowedOrigins: splitList(os.Getenv("ALLOWED_ORIGINS")),
 		ProxyHeader:    os.Getenv("PROXY_HEADER"),
 

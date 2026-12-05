@@ -1,3 +1,4 @@
+import { getDeviceId } from '../lib/deviceId';
 import type { Note } from '../types/note';
 
 const API_BASE = '/api/v1';
@@ -19,7 +20,7 @@ const STATUS_MESSAGE: Record<number, string> = {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: { 'Content-Type': 'application/json', 'X-Device-ID': getDeviceId(), ...(init?.headers ?? {}) },
   });
   const text = await res.text();
   let body: { error?: string } = {};
