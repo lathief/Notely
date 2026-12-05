@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import NoteList from '../components/NoteList';
 import ThemeToggle from '../components/ThemeToggle';
+import { useDebounced } from '../hooks/useDebounced';
+import { searchTerms } from '../lib/search';
 import { normalizeTag } from '../lib/tags';
-import { btnPrimary, pageBg } from '../lib/ui';
+import { btnPrimary, inputField, pageBg } from '../lib/ui';
 import type { DeviceNoteItem, TagCount } from '../types/device';
 
 const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Terjadi kesalahan');
 
@@ -16,6 +19,12 @@ export default function HomePage() {
   const [total, setTotal] = useState(0);
   const [tags, setTags] = useState<TagCount[]>([]);
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebounced(query, SEARCH_DEBOUNCE_MS);
+  const terms = useMemo(() => searchTerms(debouncedQuery), [debouncedQuery]);
+  // Query dikirim hanya bila punya istilah valid; selain itu daftar biasa
+  const activeQuery = terms.length > 0 ? debouncedQuery.trim() : '';
+  const typedButInvalid = query.trim() !== '' && searchTerms(query).length === 0;
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,23 +37,28 @@ export default function HomePage() {
     }
   }, []);
 
-  const load = useCallback(async (tag: string | null) => {
+  // Hanya respons permintaan terbaru yang dipakai, supaya hasil pencarian lama tidak menimpa yang baru
+  const requestId = useRef(0);
+
+  const load = useCallback(async (tag: string | null, q: string) => {
+    const id = ++requestId.current;
     setLoading(true);
     setError(null);
     try {
-      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, tag: tag ?? undefined });
+      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, tag: tag ?? undefined, q: q || undefined });
+      if (id !== requestId.current) return;
       setItems(page.items);
       setTotal(page.total);
     } catch (err) {
-      setError(errorMessage(err));
+      if (id === requestId.current) setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load(activeTag);
-  }, [load, activeTag]);
+    void load(activeTag, activeQuery);
+  }, [load, activeTag, activeQuery]);
 
   useEffect(() => {
     void loadTags();
@@ -54,7 +68,14 @@ export default function HomePage() {
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await api.listDeviceNotes({ limit: PAGE_SIZE, offset: items.length, tag: activeTag ?? undefined });
+      const id = requestId.current;
+      const page = await api.listDeviceNotes({
+        limit: PAGE_SIZE,
+        offset: items.length,
+        tag: activeTag ?? undefined,
+        q: activeQuery || undefined,
+      });
+      if (id !== requestId.current) return; // filter berubah selama menunggu
       setItems((prev) => [...prev, ...page.items.filter((n) => !prev.some((p) => p.note_id === n.note_id))]);
       setTotal(page.total);
     } catch (err) {
@@ -151,6 +172,22 @@ export default function HomePage() {
       <main className="mx-auto max-w-3xl px-4 py-6">
         <h2 className="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-300">Catatan di perangkat ini</h2>
 
+        <div className="relative mb-3">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+            aria-label="Cari catatan"
+            placeholder="Cari judul atau isi catatan..."
+            maxLength={200}
+            className={`w-full px-3 py-2 text-sm ${inputField}`}
+          />
+          {typedButInvalid && (
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Ketik minimal 2 huruf atau angka.</p>
+          )}
+        </div>
+
         {tags.length > 0 && (
           <div role="group" aria-label="Filter tag" className="mb-4 flex flex-wrap gap-2">
             {chip('Semua', activeTag === null, () => setActiveTag(null))}
@@ -169,11 +206,13 @@ export default function HomePage() {
         ) : items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {activeTag
-                ? `Tidak ada catatan bertag "${activeTag}".`
-                : 'Belum ada catatan. Catatan yang Anda buat atau buka di perangkat ini akan muncul di sini.'}
+              {activeQuery
+                ? `Tidak ada catatan yang cocok dengan "${activeQuery}"${activeTag ? ` dan bertag "${activeTag}"` : ''}.`
+                : activeTag
+                  ? `Tidak ada catatan bertag "${activeTag}".`
+                  : 'Belum ada catatan. Catatan yang Anda buat atau buka di perangkat ini akan muncul di sini.'}
             </p>
-            {!activeTag && (
+            {!activeTag && !activeQuery && (
               <Link to="/new" className={`mt-4 inline-block px-4 py-2 text-sm ${btnPrimary}`}>
                 Buat catatan pertama
               </Link>
@@ -181,7 +220,14 @@ export default function HomePage() {
           </div>
         ) : (
           <>
-            <NoteList items={items} onRemove={remove} onAddTag={addTag} onRemoveTag={removeTag} onFilterTag={filterByTag} />
+            <NoteList
+              items={items}
+              terms={terms}
+              onRemove={remove}
+              onAddTag={addTag}
+              onRemoveTag={removeTag}
+              onFilterTag={filterByTag}
+            />
             {items.length < total && (
               <button
                 type="button"

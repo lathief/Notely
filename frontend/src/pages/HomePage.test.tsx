@@ -44,6 +44,92 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('HomePage: pencarian', () => {
+  const box = () => screen.getByLabelText('Cari catatan');
+
+  it('mencari setelah jeda mengetik, menandai kata yang cocok, dan menampilkan cuplikan', async () => {
+    list.mockResolvedValueOnce(page([item(), item({ note_id: 'n2', title: 'Resep', slug: 'S2' })]));
+    renderHome();
+    await screen.findByText('Resep');
+
+    list.mockResolvedValueOnce(page([item({ snippet: 'Rapat evaluasi kinerja bulanan' })]));
+    await userEvent.type(box(), 'rapat');
+
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 20, q: 'rapat' }));
+    await waitFor(() => expect(screen.queryByText('Resep')).toBeNull());
+    expect(list).toHaveBeenCalledTimes(2); // satu muat awal + satu pencarian (tanpa panggilan per ketikan)
+    const marks = document.querySelectorAll('mark');
+    expect([...marks].map((m) => m.textContent?.toLowerCase())).toContain('rapat');
+    expect(screen.getByText(/evaluasi kinerja bulanan/)).toBeTruthy();
+  });
+
+  it('masukan di bawah 2 karakter tidak memanggil API dan menampilkan petunjuk', async () => {
+    list.mockResolvedValue(page([item()]));
+    renderHome();
+    await screen.findByText('Rapat mingguan');
+
+    await userEvent.type(box(), 'a');
+    expect(await screen.findByText('Ketik minimal 2 huruf atau angka.')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 450)); // lewati debounce
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('operator pencarian dibuang dari query yang dikirim', async () => {
+    list.mockResolvedValue(page([item()]));
+    renderHome();
+    await screen.findByText('Rapat mingguan');
+
+    await userEvent.type(box(), '+rapat -');
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 20, q: '+rapat -' }));
+  });
+
+  it('respons lama tidak menimpa hasil pencarian terbaru', async () => {
+    const resolvers: Record<string, (p: DeviceNotePage) => void> = {};
+    list.mockImplementation(
+      (params) => new Promise<DeviceNotePage>((resolve) => (resolvers[params?.q ?? ''] = resolve)),
+    );
+    renderHome();
+    resolvers['']?.(page([item({ title: 'Awal' })]));
+    await screen.findByText('Awal');
+
+    await userEvent.type(box(), 'ab');
+    await waitFor(() => expect(resolvers['ab']).toBeDefined());
+    await userEvent.type(box(), 'c');
+    await waitFor(() => expect(resolvers['abc']).toBeDefined());
+
+    resolvers['abc'](page([item({ title: 'Hasil baru' })]));
+    await screen.findByText('Hasil baru');
+    resolvers['ab'](page([item({ title: 'Hasil lama (basi)' })])); // terlambat
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText('Hasil lama (basi)')).toBeNull();
+    expect(screen.getByText('Hasil baru')).toBeTruthy();
+  });
+
+  it('pesan khusus bila tidak ada yang cocok, dan Escape mengosongkan pencarian', async () => {
+    list.mockResolvedValueOnce(page([item()]));
+    renderHome();
+    await screen.findByText('Rapat mingguan');
+
+    list.mockResolvedValueOnce(page([]));
+    await userEvent.type(box(), 'zzzz');
+    expect(await screen.findByText('Tidak ada catatan yang cocok dengan "zzzz".')).toBeTruthy();
+
+    list.mockResolvedValueOnce(page([item()]));
+    await userEvent.type(box(), '{Escape}');
+    expect((box() as HTMLInputElement).value).toBe('');
+    expect(await screen.findByText('Rapat mingguan')).toBeTruthy();
+  });
+
+  it('pencarian digabung dengan filter tag', async () => {
+    list.mockResolvedValue(page([item({ tags: ['kerja'] })]));
+    vi.mocked(api.listTags).mockResolvedValue({ tags: [{ tag: 'kerja', count: 1 }] });
+    renderHome();
+    await userEvent.click(await screen.findByRole('button', { name: 'kerja (1)' }));
+    await userEvent.type(box(), 'rapat');
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 20, tag: 'kerja', q: 'rapat' }));
+  });
+});
+
 describe('HomePage: tag', () => {
   const tagged = (tags: string[], over: Partial<DeviceNoteItem> = {}) => item({ tags, ...over });
 

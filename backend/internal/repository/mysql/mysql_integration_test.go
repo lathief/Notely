@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,6 +330,126 @@ func TestDeviceNoteTags(t *testing.T) {
 	}
 	if err := devices.RemoveTag(ctx, dev, "n3", "tidak-ada"); err != nil {
 		t.Fatalf("RemoveTag untuk tag yang tidak ada harus idempoten: %v", err)
+	}
+}
+
+func TestDeviceNoteSearch(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+	const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+	mk := func(id, title, content, owner string) {
+		t.Helper()
+		if err := notes.Create(ctx, &domain.Note{ID: id, EditSlug: "e-" + id, ViewSlug: "v-" + id, Title: title, Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := notes.UpdateContent(ctx, id, title, content, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := devices.Touch(ctx, owner, id, domain.AccessModeEdit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("n1", "Notulen rapat", "Rapat evaluasi kinerja bulanan tim pemasaran. Target kuartal ketiga tercapai.", dev)
+	mk("n2", "Resep", "Nasi goreng kampung dengan telur dan kerupuk.", dev)
+	mk("n3", "Belanja", "Daftar belanja mingguan: beras, minyak, gula.", dev)
+	mk("n4", "Brankas", "kata sandi rahasiabanget tersimpan di sini", dev)
+	mk("n5", "Rapat rahasia", "evaluasi milik perangkat lain", other)
+	mk("n6", "Rapat lama", "evaluasi catatan kedaluwarsa", dev)
+
+	hash := "x"
+	if err := notes.UpdateSettings(ctx, "n4", &hash, nil); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := notes.UpdateSettings(ctx, "n6", nil, &past); err != nil {
+		t.Fatal(err)
+	}
+
+	search := func(q string, tag string) ([]domain.DeviceNoteItem, int) {
+		t.Helper()
+		terms, err := domain.SearchTerms(q)
+		if err != nil {
+			t.Fatalf("SearchTerms(%q): %v", q, err)
+		}
+		items, total, err := devices.List(ctx, dev, domain.ListFilter{Query: q, Terms: terms, Tag: tag, Limit: 20})
+		if err != nil {
+			t.Fatalf("List(%q): %v", q, err)
+		}
+		return items, total
+	}
+	ids := func(items []domain.DeviceNoteItem) string {
+		out := ""
+		for _, it := range items {
+			out += it.NoteID + " "
+		}
+		return out
+	}
+
+	cases := []struct {
+		name, q, want string
+	}{
+		{"kata utuh", "evaluasi", "n1 "},
+		{"huruf besar", "EVALUASI", "n1 "},
+		{"sebagian kata (ngram)", "evalu", "n1 "},
+		{"frasa dua kata dalam satu catatan (AND)", "kinerja bulanan", "n1 "},
+		{"dua istilah di catatan berbeda tidak cocok", "rapat nasi", ""},
+		// "at", "an", "in" adalah stopword bawaan FULLTEXT InnoDB: kata-kata ini harus tetap ketemu
+		{"kata berisi token stopword (rapat)", "rapat", "n1 "},
+		{"kata berisi token stopword (mingguan)", "MINGGUAN", "n3 "},
+		{"kata di judul", "notulen", "n1 "},
+		{"isi catatan lain", "kampung", "n2 "},
+		{"kata di tengah kalimat", "mingguan", "n3 "},
+		{"tidak ada hasil", "tidakadakatanya", ""},
+		{"tanda baca dan operator diabaikan", `+evaluasi -"kinerja" (*)`, "n1 "},
+		{"hanya judul catatan berpassword", "brankas", "n4 "},
+		{"isi catatan berpassword tidak boleh cocok", "rahasiabanget", ""},
+		{"milik perangkat lain tidak bocor", "lain", ""},
+		{"kedaluwarsa disembunyikan", "kedaluwarsa", ""},
+	}
+	for _, c := range cases {
+		items, total := search(c.q, "")
+		if got := ids(items); got != c.want || total != len(items) {
+			t.Errorf("%s (%q): got [%s] total=%d, want [%s]", c.name, c.q, got, total, c.want)
+		}
+	}
+
+	// cuplikan: ada di sekitar istilah untuk catatan terbuka, nil untuk catatan berpassword
+	items, _ := search("kinerja", "")
+	if len(items) != 1 || items[0].Snippet == nil || !strings.Contains(strings.ToLower(*items[0].Snippet), "kinerja") {
+		t.Fatalf("snippet harus memuat istilah: %+v", items)
+	}
+	if len([]rune(*items[0].Snippet)) > snippetSize {
+		t.Fatalf("snippet terlalu panjang: %d", len([]rune(*items[0].Snippet)))
+	}
+	items, _ = search("brankas", "")
+	if len(items) != 1 || items[0].Snippet != nil || !items[0].IsProtected {
+		t.Fatalf("catatan berpassword tidak boleh punya snippet: %+v", items)
+	}
+
+	// kombinasi dengan tag, paginasi, dan Tags tetap terisi
+	if err := devices.AddTag(ctx, dev, "n1", "kerja"); err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.AddTag(ctx, dev, "n2", "kerja"); err != nil {
+		t.Fatal(err)
+	}
+	items, total := search("rapat evaluasi", "kerja")
+	if ids(items) != "n1 " || total != 1 || len(items[0].Tags) != 1 {
+		t.Fatalf("query + tag: [%s] total=%d", ids(items), total)
+	}
+	if items, total := search("evaluasi", "tidak-ada-tag"); len(items) != 0 || total != 0 {
+		t.Fatalf("tag tidak cocok: %d %d", len(items), total)
+	}
+	page, total, err := devices.List(ctx, dev, domain.ListFilter{Terms: []string{"rapat"}, Limit: 1, Offset: 5})
+	if err != nil || total != 1 || len(page) != 0 {
+		t.Fatalf("offset di luar jangkauan: total=%d items=%d err=%v", total, len(page), err)
 	}
 }
 

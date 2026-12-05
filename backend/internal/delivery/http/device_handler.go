@@ -37,6 +37,7 @@ func requireDevice(c *fiber.Ctx) error {
 func (h *DeviceHandler) ListNotes(c *fiber.Ctx) error {
 	page, err := h.uc.List(c.Context(), deviceOf(c), domain.ListFilter{
 		Tag:    c.Query("tag"),
+		Query:  c.Query("q"),
 		Limit:  c.QueryInt("limit", 0),
 		Offset: c.QueryInt("offset", 0),
 	})
@@ -51,6 +52,8 @@ func failTag(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrInvalidTag):
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Tag tidak valid: 1-32 karakter huruf, angka, '-' atau '_'"})
+	case errors.Is(err, domain.ErrQueryTooShort):
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Kata kunci minimal 2 huruf atau angka"})
 	case errors.Is(err, domain.ErrTooManyTags):
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": fmt.Sprintf("Maksimal %d tag per catatan", domain.MaxTagsPerNote)})
 	case errors.Is(err, domain.ErrNotInList):

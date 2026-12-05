@@ -66,6 +66,15 @@ describe('api error handling', () => {
     expect(calls[2][1].method).toBe('DELETE');
   });
 
+  it('listDeviceNotes meng-encode kata kunci pencarian', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.listDeviceNotes({ q: 'rapat & "tim"', tag: 'kerja' });
+    const url = (fetchMock.mock.calls[0] as unknown as [string])[0];
+    expect(new URL(url, 'http://x').searchParams.get('q')).toBe('rapat & "tim"');
+    expect(new URL(url, 'http://x').searchParams.get('tag')).toBe('kerja');
+  });
+
   it('removeDeviceNote memakai DELETE dan menerima 204 tanpa body', async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);

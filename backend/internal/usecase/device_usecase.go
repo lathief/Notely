@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"strings"
 
 	"notely/internal/domain"
 )
@@ -29,6 +30,11 @@ func (u *DeviceUsecase) List(ctx context.Context, deviceID string, f domain.List
 	f = f.Normalized()
 	if f.Tag != "" {
 		if f.Tag, err = domain.NormalizeTag(f.Tag); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(f.Query) != "" {
+		if f.Terms, err = domain.SearchTerms(f.Query); err != nil {
 			return nil, err
 		}
 	}

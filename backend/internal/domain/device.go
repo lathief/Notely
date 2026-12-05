@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -42,13 +43,51 @@ type DeviceNoteItem struct {
 	LastEditedAt time.Time  `db:"last_edited_at" json:"last_edited_at"`
 	LastOpenedAt time.Time  `db:"last_opened_at" json:"last_opened_at"`
 	Tags         []string   `db:"-" json:"tags"`
+	// Snippet hanya ada pada hasil pencarian untuk catatan tanpa password (isi catatan berpassword tidak dibuka).
+	Snippet *string `db:"snippet" json:"snippet,omitempty"`
 }
 
 type ListFilter struct {
 	// Tag (sudah dinormalkan) membatasi hasil ke catatan yang diberi tag itu oleh perangkat ini. Kosong = semua.
-	Tag    string
+	Tag string
+	// Query adalah masukan pencarian mentah dari pengguna. Usecase mengubahnya menjadi Terms.
+	Query string
+	// Terms (hasil SearchTerms) harus muncul semua pada judul/isi catatan. Kosong = tidak mencari.
+	Terms  []string
 	Limit  int
 	Offset int
+}
+
+var ErrQueryTooShort = errors.New("search query too short")
+
+const (
+	MinTermRunes = 2 // ngram_token_size MySQL bawaan: istilah 1 karakter tidak bisa dicari lewat FULLTEXT
+	MaxTerms     = 5
+	MaxTermRunes = 50
+)
+
+// SearchTerms memecah masukan pencarian menjadi istilah huruf/angka. Tanda baca dan operator boolean FULLTEXT
+// (+ - < > ( ) ~ * " @) bertindak sebagai pemisah, jadi masukan pengguna tidak bisa mengubah makna query.
+// Istilah di bawah 2 karakter dibuang, maksimum 5 istilah.
+func SearchTerms(q string) ([]string, error) {
+	var terms []string
+	for _, raw := range strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
+		runes := []rune(raw)
+		if len(runes) < MinTermRunes {
+			continue
+		}
+		if len(runes) > MaxTermRunes {
+			raw = string(runes[:MaxTermRunes])
+		}
+		terms = append(terms, raw)
+		if len(terms) == MaxTerms {
+			break
+		}
+	}
+	if len(terms) == 0 {
+		return nil, ErrQueryTooShort
+	}
+	return terms, nil
 }
 
 var (

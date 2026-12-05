@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"notely/internal/domain"
 
@@ -21,6 +22,23 @@ func NewDeviceNoteMySQLRepository(db *sqlx.DB) domain.DeviceNoteRepository {
 	return &deviceMySQLRepo{db: db}
 }
 
+const (
+	isOpen      = `(n.password_hash IS NULL OR n.password_hash = '')`
+	snippetSize = 160
+	snippetLead = 60 // karakter sebelum kemunculan pertama istilah
+)
+
+// likePattern membungkus istilah untuk LIKE. Istilah hanya berisi huruf/angka (lihat domain.SearchTerms),
+// jadi tidak mengandung % atau _ dan tidak perlu di-escape. Pencocokan tidak membedakan huruf besar/kecil
+// dan aksen karena collation utf8mb4_unicode_ci.
+//
+// shortcut: LIKE memindai judul dan isi catatan milik satu perangkat, bukan indeks. Cukup untuk puluhan hingga
+// ratusan catatan per perangkat. FULLTEXT ngram InnoDB sengaja tidak dipakai: stopword bawaannya (bahasa Inggris)
+// ikut membuang token 2 karakter seperti "at", "an", "in" sehingga kata Indonesia seperti "rapat" tidak ketemu
+// kecuali server dijalankan dengan innodb_ft_enable_stopword=OFF sebelum indeks dibuat.
+// Upgrade bila pencarian mulai lambat.
+func likePattern(term string) string { return "%" + term + "%" }
+
 // listFrom menyusun klausa FROM/WHERE bersama untuk COUNT dan SELECT daftar catatan.
 func listFrom(deviceID string, f domain.ListFilter) (string, []any) {
 	q := `
@@ -33,6 +51,11 @@ func listFrom(deviceID string, f domain.ListFilter) (string, []any) {
 		                   WHERE t.device_id = d.device_id AND t.note_id = d.note_id AND t.tag = ?)`
 		args = append(args, f.Tag)
 	}
+	// Semua istilah harus muncul. Catatan berpassword hanya dicocokkan lewat judul: isinya tidak boleh bocor lewat hasil.
+	for _, term := range f.Terms {
+		q += ` AND (n.title LIKE ? OR (` + isOpen + ` AND n.content LIKE ?))`
+		args = append(args, likePattern(term), likePattern(term))
+	}
 	return q, args
 }
 
@@ -43,8 +66,26 @@ func (r *deviceMySQLRepo) List(ctx context.Context, deviceID string, f domain.Li
 	if err := r.db.GetContext(ctx, &total, "SELECT COUNT(*) "+from, args...); err != nil {
 		return nil, 0, err
 	}
+
+	selectExtra, order := "", "d.last_opened_at DESC, n.id"
+	var selectArgs []any
+	if len(f.Terms) > 0 {
+		// score: jumlah istilah yang ada di judul (judul didahulukan). snippet: potongan isi di sekitar
+		// istilah pertama, NULL untuk catatan berpassword.
+		hits := make([]string, len(f.Terms))
+		for i, term := range f.Terms {
+			hits[i] = "(n.title LIKE ?)"
+			selectArgs = append(selectArgs, likePattern(term))
+		}
+		selectExtra = `,
+		       (` + strings.Join(hits, " + ") + `) AS score,
+		       IF(` + isOpen + `, SUBSTRING(n.content, GREATEST(LOCATE(?, n.content) - ?, 1), ?), NULL) AS snippet`
+		selectArgs = append(selectArgs, f.Terms[0], snippetLead, snippetSize)
+		order = "score DESC, " + order
+	}
+
 	items := []domain.DeviceNoteItem{}
-	err := r.db.SelectContext(ctx, &items, `
+	query := `
 		SELECT n.id AS note_id,
 		       IF(d.role = 'EDIT', n.edit_slug, n.view_slug) AS slug,
 		       d.role AS role,
@@ -52,10 +93,27 @@ func (r *deviceMySQLRepo) List(ctx context.Context, deviceID string, f domain.Li
 		       (n.password_hash IS NOT NULL AND n.password_hash <> '') AS is_protected,
 		       n.expires_at AS expires_at,
 		       n.last_edited_at AS last_edited_at,
-		       d.last_opened_at AS last_opened_at`+from+`
-		ORDER BY d.last_opened_at DESC, n.id
-		LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
+		       d.last_opened_at AS last_opened_at` + selectExtra + from + `
+		ORDER BY ` + order + `
+		LIMIT ? OFFSET ?`
+	all := append(append(selectArgs, args...), f.Limit, f.Offset)
+	// score hanya dipakai untuk ORDER BY, jadi dibuang dari hasil lewat struct (sqlx menolak kolom tanpa field)
+	rows, err := r.db.QueryxContext(ctx, query, all...)
 	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it struct {
+			domain.DeviceNoteItem
+			Score *float64 `db:"score"`
+		}
+		if err := rows.StructScan(&it); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, it.DeviceNoteItem)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 	return items, total, r.attachTags(ctx, deviceID, items)

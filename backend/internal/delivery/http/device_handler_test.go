@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,6 +134,70 @@ func TestListNotesPagination(t *testing.T) {
 	page = decodeList(t, doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?offset=99", ""))
 	if len(page.Items) != 0 || page.Total != 5 {
 		t.Fatalf("offset di luar jangkauan: %+v", page)
+	}
+}
+
+func TestSearchNotes(t *testing.T) {
+	e := newEnv(t, httpd.Options{})
+	notes := seed(t, e, 3)
+	set := func(i int, title, content string) {
+		e.notes.Notes[notes[i].ID].Title = title
+		e.notes.Notes[notes[i].ID].Content = content
+	}
+	set(0, "Notulen", "Rapat evaluasi kinerja bulanan")
+	set(1, "Resep", "Nasi goreng kampung")
+	set(2, "Belanja", "Daftar belanja mingguan")
+	addTag(t, e, testDevice, notes[0].ID, "kerja")
+	addTag(t, e, testDevice, notes[1].ID, "kerja")
+
+	search := func(q string) *http.Response {
+		return doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?q="+q, "")
+	}
+
+	page := decodeList(t, search("RAPAT+evaluasi"))
+	if page.Total != 1 || page.Items[0].NoteID != notes[0].ID {
+		t.Fatalf("hasil: %+v", page)
+	}
+	if s := page.Items[0].Snippet; s == nil || !strings.Contains(strings.ToLower(*s), "rapat") {
+		t.Fatalf("snippet: %v", s)
+	}
+
+	// gabungan dengan tag: hanya yang bertag kerja
+	page = decodeList(t, doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?tag=kerja&q=goreng", ""))
+	if page.Total != 1 || page.Items[0].NoteID != notes[1].ID {
+		t.Fatalf("q + tag: %+v", page)
+	}
+	if page := decodeList(t, doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?tag=kerja&q=mingguan", "")); page.Total != 0 {
+		t.Fatalf("catatan tanpa tag tidak boleh muncul: %+v", page)
+	}
+
+	// perangkat lain tidak menemukan catatan ini
+	if page := decodeList(t, doAs(t, e.app, otherDevice, "GET", "/api/v1/devices/me/notes?q=rapat", "")); page.Total != 0 {
+		t.Fatalf("pencarian bocor ke perangkat lain: %+v", page)
+	}
+
+	// tidak ada hasil tetap JSON array
+	resp := search("tidakada")
+	var raw map[string]json.RawMessage
+	_ = json.NewDecoder(resp.Body).Decode(&raw)
+	if resp.StatusCode != 200 || string(raw["items"]) != "[]" {
+		t.Fatalf("status %d items %s", resp.StatusCode, raw["items"])
+	}
+}
+
+func TestSearchRejectsTooShortQuery(t *testing.T) {
+	e := newEnv(t, httpd.Options{})
+	for _, q := range []string{"a", "%2B-%22", "x+y"} {
+		resp := doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?q="+q, "")
+		var body struct{ Error string }
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		if resp.StatusCode != 400 || !strings.Contains(body.Error, "minimal 2") {
+			t.Errorf("q=%q: status %d error %q, want 400 'minimal 2'", q, resp.StatusCode, body.Error)
+		}
+	}
+	// q kosong = daftar biasa
+	if got := doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?q=", "").StatusCode; got != 200 {
+		t.Errorf("q kosong: status %d, want 200", got)
 	}
 }
 

@@ -11,6 +11,8 @@ export interface DeviceNoteItem {
   last_edited_at: string;
   last_opened_at: string;
   tags: string[];
+  /** Hanya pada hasil pencarian untuk catatan tanpa password */
+  snippet?: string | null;
 }
 
 export interface TagCount {

@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"notely/internal/domain"
@@ -107,6 +108,51 @@ func TestTags(t *testing.T) {
 	}
 	if err := uc.RemoveTag(ctx, devA, "n1", "kerja-keras"); err != nil {
 		t.Fatalf("hapus ulang harus idempoten: %v", err)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	uc, _, notes := newDeviceUC()
+	ctx := context.Background()
+	mk := func(id, title, content string) {
+		_ = notes.Create(ctx, &domain.Note{ID: id, EditSlug: "e" + id, ViewSlug: "v" + id, Title: title, Content: content})
+		_ = uc.Touch(ctx, devA, &domain.Note{ID: id, AccessMode: domain.AccessModeEdit})
+	}
+	mk("n1", "Notulen", "Rapat evaluasi kinerja bulanan tim pemasaran")
+	mk("n2", "Resep", "Nasi goreng kampung")
+	mk("n3", "Brankas", "kata sandi rahasiabanget")
+	hash := "x"
+	notes.Notes["n3"].PasswordHash = &hash
+
+	search := func(q string) (*usecase.DeviceNotePage, error) {
+		return uc.List(ctx, devA, domain.ListFilter{Query: q})
+	}
+
+	page, err := search("  EVALUASI  kinerja ")
+	if err != nil || page.Total != 1 || page.Items[0].NoteID != "n1" {
+		t.Fatalf("pencarian: %+v err=%v", page, err)
+	}
+	if s := page.Items[0].Snippet; s == nil || !strings.Contains(strings.ToLower(*s), "evaluasi") {
+		t.Fatalf("snippet harus memuat istilah: %v", s)
+	}
+
+	// isi catatan berpassword tidak ikut dicari dan tidak punya snippet
+	if page, _ := search("rahasiabanget"); page.Total != 0 {
+		t.Fatalf("isi catatan berpassword bocor lewat pencarian: %+v", page)
+	}
+	page, _ = search("brankas")
+	if page.Total != 1 || page.Items[0].Snippet != nil {
+		t.Fatalf("judul catatan berpassword boleh cocok tanpa snippet: %+v", page)
+	}
+
+	// query kosong = tidak mencari; terlalu pendek = error; hanya operator = error
+	if page, err := search("   "); err != nil || page.Total != 3 {
+		t.Fatalf("query kosong: %+v err=%v", page, err)
+	}
+	for _, q := range []string{"a", `+-"`, "x y"} {
+		if _, err := search(q); !errors.Is(err, domain.ErrQueryTooShort) {
+			t.Errorf("%q: want ErrQueryTooShort, got %v", q, err)
+		}
 	}
 }
 

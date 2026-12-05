@@ -45,8 +45,9 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   // Field yang tidak dikirim dibiarkan seperti semula di server; password "" atau ttl_hours 0 menghapus.
-  listDeviceNotes: (params: { limit?: number; offset?: number; tag?: string } = {}) => {
+  listDeviceNotes: (params: { limit?: number; offset?: number; tag?: string; q?: string } = {}) => {
     const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.offset) qs.set('offset', String(params.offset));
     if (params.tag) qs.set('tag', params.tag);

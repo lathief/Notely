@@ -45,6 +45,43 @@ func TestNormalizeTag(t *testing.T) {
 	}
 }
 
+func TestSearchTerms(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    []string
+		wantErr bool
+	}{
+		{"rapat", []string{"rapat"}, false},
+		{"  rapat   mingguan ", []string{"rapat", "mingguan"}, false},
+		{`+rapat -"mingguan" (tim)* @x ~y`, []string{"rapat", "mingguan", "tim"}, false}, // operator jadi pemisah, istilah 1 huruf dibuang
+		{"c++ dan go", []string{"dan", "go"}, false},
+		{"snake_case-kata", []string{"snake", "case", "kata"}, false},
+		{"日本語 テスト", []string{"日本語", "テスト"}, false},
+		{"a b c d e f g", nil, true},
+		{"", nil, true},
+		{"   ", nil, true},
+		{`"'%_`, nil, true},
+		{"a", nil, true},
+		{"satu dua tiga empat lima enam tujuh", []string{"satu", "dua", "tiga", "empat", "lima"}, false},
+	}
+	for _, c := range cases {
+		got, err := SearchTerms(c.in)
+		if c.wantErr {
+			if !errors.Is(err, ErrQueryTooShort) {
+				t.Errorf("%q: want ErrQueryTooShort, got %v, %v", c.in, got, err)
+			}
+			continue
+		}
+		if err != nil || strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%q: got %v, %v; want %v", c.in, got, err, c.want)
+		}
+	}
+	long, err := SearchTerms(strings.Repeat("a", 200))
+	if err != nil || len([]rune(long[0])) != MaxTermRunes {
+		t.Errorf("istilah panjang harus dipotong ke %d karakter: %v, %v", MaxTermRunes, long, err)
+	}
+}
+
 func TestNormalizeDeviceID(t *testing.T) {
 	const valid = "123e4567-e89b-12d3-a456-426614174000"
 	cases := []struct {

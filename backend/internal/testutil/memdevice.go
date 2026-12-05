@@ -128,11 +128,37 @@ func (r *MemDeviceRepo) List(_ context.Context, deviceID string, f domain.ListFi
 		if f.Tag != "" && !r.Tags[k][f.Tag] {
 			continue
 		}
+		protected := n.PasswordHash != nil && *n.PasswordHash != ""
+		var snippet *string
+		if len(f.Terms) > 0 {
+			// meniru MySQL: catatan berpassword hanya dicocokkan lewat judul dan tanpa cuplikan
+			haystack := strings.ToLower(n.Title)
+			if !protected {
+				haystack += "\n" + strings.ToLower(n.Content)
+			}
+			matched := true
+			for _, term := range f.Terms {
+				matched = matched && strings.Contains(haystack, strings.ToLower(term))
+			}
+			if !matched {
+				continue
+			}
+			if !protected {
+				runes := []rune(n.Content)
+				pos := strings.Index(strings.ToLower(n.Content), strings.ToLower(f.Terms[0]))
+				start := 0
+				if pos > 0 {
+					start = max(len([]rune(n.Content[:pos]))-60, 0)
+				}
+				s := string(runes[start:min(start+160, len(runes))])
+				snippet = &s
+			}
+		}
 		all = append(all, domain.DeviceNoteItem{
 			Tags:   tags,
 			NoteID: n.ID, Slug: slug, Role: e.Role, Title: n.Title,
-			IsProtected: n.PasswordHash != nil && *n.PasswordHash != "",
-			ExpiresAt:   n.ExpiresAt, LastEditedAt: n.LastEditedAt, LastOpenedAt: e.LastOpenedAt,
+			IsProtected: protected, Snippet: snippet,
+			ExpiresAt: n.ExpiresAt, LastEditedAt: n.LastEditedAt, LastOpenedAt: e.LastOpenedAt,
 		})
 	}
 	sort.Slice(all, func(i, j int) bool {

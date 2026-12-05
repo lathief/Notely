@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MAX_TAGS_PER_NOTE } from '../lib/tags';
 import { formatRelative } from '../lib/time';
+import { splitByTerms } from '../lib/search';
 import { inputField } from '../lib/ui';
 import type { DeviceNoteItem } from '../types/device';
 
@@ -11,6 +12,24 @@ interface Props {
   onAddTag: (item: DeviceNoteItem, tag: string) => Promise<boolean>;
   onRemoveTag: (item: DeviceNoteItem, tag: string) => void;
   onFilterTag: (tag: string) => void;
+  /** Istilah pencarian aktif, untuk menandai kata yang cocok */
+  terms?: string[];
+}
+
+function Highlight({ text, terms }: { text: string; terms: string[] }) {
+  return (
+    <>
+      {splitByTerms(text, terms).map((part, i) =>
+        part.match ? (
+          <mark key={i} className="rounded bg-amber-200 px-0.5 text-slate-900 dark:bg-amber-500/40 dark:text-slate-100">
+            {part.text}
+          </mark>
+        ) : (
+          <span key={i}>{part.text}</span>
+        ),
+      )}
+    </>
+  );
 }
 
 export function noteHref(item: DeviceNoteItem): string {
@@ -58,7 +77,7 @@ function AddTag({ onAdd }: { onAdd: (tag: string) => Promise<boolean> }) {
   );
 }
 
-export default function NoteList({ items, onRemove, onAddTag, onRemoveTag, onFilterTag }: Props) {
+export default function NoteList({ items, onRemove, onAddTag, onRemoveTag, onFilterTag, terms = [] }: Props) {
   return (
     <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
       {items.map((item) => (
@@ -66,7 +85,9 @@ export default function NoteList({ items, onRemove, onAddTag, onRemoveTag, onFil
           <div className="flex items-center gap-3">
             <Link to={noteHref(item)} className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="truncate font-medium text-slate-900 dark:text-slate-100">{item.title || 'Untitled Note'}</span>
+                <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+                  <Highlight text={item.title || 'Untitled Note'} terms={terms} />
+                </span>
                 {item.is_protected && (
                   <span title="Dilindungi password" className="shrink-0 text-xs text-amber-600 dark:text-amber-400">
                     Terkunci
@@ -87,6 +108,11 @@ export default function NoteList({ items, onRemove, onAddTag, onRemoveTag, onFil
                 <span>Dibuka {formatRelative(item.last_opened_at)}</span>
                 {item.expires_at && <span>Kedaluwarsa {formatRelative(item.expires_at)}</span>}
               </div>
+              {item.snippet && (
+                <p className="mt-1 line-clamp-2 break-words text-xs text-slate-600 dark:text-slate-400">
+                  <Highlight text={item.snippet} terms={terms} />
+                </p>
+              )}
             </Link>
             <button
               type="button"
