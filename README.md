@@ -8,7 +8,7 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 - Catatan baru dibuat sekali klik tanpa akun (`/new`); URL edit (`/e/:slug`) dan URL baca (`/v/:slug`) terpisah
 - Halaman awal (`/`) menampilkan daftar catatan yang pernah dibuat atau dibuka di perangkat ini, dikenali lewat kode perangkat anonim (UUID di browser), tanpa login. Perangkat yang belum punya catatan sama sekali langsung dibawa ke `/new` pada kunjungan pertama, jadi alur satu klik untuk pengguna baru tetap berlaku. Setiap catatan bisa diberi tag (maks. 10, per perangkat) dan daftar bisa difilter per tag
 - Pencarian judul dan isi catatan di daftar perangkat (tanpa membedakan huruf besar/kecil, termasuk sebagian kata), dengan cuplikan dan penanda kata yang cocok. Isi catatan berpassword tidak ikut dicari
-- Kode perangkat bisa disalin dan dipakai di browser lain untuk membuka daftar yang sama
+- Kode perangkat bisa disalin atau dipindai lewat kode QR, lalu dipakai di browser lain untuk membuka daftar yang sama. Kode dan QR disamarkan sampai Anda menampilkannya
 - Sinkronisasi real-time antar-tab dan antar-pengguna (WebSocket, broadcast per room)
 - Indikator pengguna aktif, status simpan (Menyimpan / Tersimpan / Offline), auto-reconnect
 - Mode hanya-baca lewat tautan view; edit memerlukan tautan edit
@@ -21,7 +21,8 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 - Tema terang, gelap, atau ikut sistem (tombol "Tema" di semua halaman, pilihan disimpan di browser, tanpa kedipan saat dimuat)
 - Impor file teks lokal (`.md`, `.txt`, `.json`, `.csv`, `.yml`, kode, dst.) ke catatan dan unduh isi catatan sebagai file
 - Batas ukuran (judul 255 karakter, isi 1 MiB), rate limit pembuatan catatan dan verifikasi password, pengecekan Origin WebSocket, dan log JSON terstruktur
-- Migrasi skema otomatis saat backend start (golang-migrate); CI GitHub Actions menjalankan format, vet, test, dan build
+- Migrasi skema otomatis saat backend start (golang-migrate). Backend menunggu MySQL siap (30 percobaan, jeda 2 detik) alih-alih langsung berhenti saat boot pertama
+- CI GitHub Actions menjalankan format, vet, test unit dan integrasi, build, serta E2E Playwright terhadap stack penuh (nginx + backend + MySQL)
 
 Rencana pengembangan dan progres per phase ada di [docs/ROADMAP_PROGRESS.md](docs/ROADMAP_PROGRESS.md).
 
@@ -54,9 +55,11 @@ backend/
 frontend/
   src/hooks/useCollabNote.ts   # koneksi WS, debounce, reconnect
   src/hooks/useTheme.ts        # store tema (sistem/terang/gelap)
-  src/components/              # Editor, CodeEditor, EditorToolbar, NoteList, DeviceSettingsModal, ThemeToggle, ShareModal, PasswordGate
+  src/components/              # Editor, CodeEditor, EditorToolbar, NoteList, DeviceSettingsModal, QrCode, ThemeToggle, ShareModal, PasswordGate
   src/lib/                     # deteksi format, perintah Markdown, bahasa editor, batas ukuran, tema, kode perangkat, tag, pencarian
   src/pages/                   # Home (daftar), NewNote (/new), Editor, Viewer, 404
+  e2e/                         # tes E2E Playwright (dijalankan terhadap stack penuh)
+  playwright.config.ts
 docs/                          # kontrak API, skema database, arsitektur, progres roadmap
 .github/workflows/ci.yml       # CI
 docker-compose.yml
@@ -76,6 +79,9 @@ docker compose up --build -d
 
 Skema dibuat otomatis oleh backend saat start. Volume MySQL lama (dibuat sebelum golang-migrate) tetap
 kompatibel karena migrasi pertama memakai `CREATE TABLE IF NOT EXISTS`.
+
+Bila MySQL belum siap saat backend start (mis. boot pertama dengan volume kosong), backend mencoba lagi hingga 30 kali
+dengan jeda 2 detik sebelum menyerah. Hanya koneksi yang diulang. Kegagalan migrasi langsung menghentikan backend.
 
 ### Catatan upgrade dari versi sebelum Phase 0
 
@@ -128,7 +134,26 @@ npm test
 
 Test frontend memakai Vitest. Test komponen dan hook memakai jsdom + Testing Library lewat komentar
 `// @vitest-environment jsdom` di baris pertama file test; test logika murni berjalan di Node. `src/test/setup.ts`
-menyediakan stub ukuran teks yang dibutuhkan CodeMirror di jsdom.
+menyediakan stub ukuran teks yang dibutuhkan CodeMirror di jsdom. Vitest hanya menjalankan `src/**/*.test.{ts,tsx}`,
+sedangkan `e2e/*.spec.ts` dijalankan Playwright.
+
+### E2E (Playwright)
+
+Tes di `frontend/e2e/` menjalankan browser sungguhan terhadap stack penuh: membuat dan menyimpan catatan, toolbar dan
+pintasan, daftar, pencarian, tag, kolaborasi dua browser, kode perangkat (termasuk QR), catatan berpassword, dan tema.
+Semuanya berasal dari satu IP, jadi longgarkan batas rate saat menjalankan stack:
+
+```bash
+CREATE_RATE_LIMIT=1000 API_RATE_LIMIT=1000 docker compose up --build -d
+cd frontend
+npm run e2e                  # memakai Google Chrome yang terpasang (tanpa mengunduh browser)
+```
+
+- Alamat bawaan `http://localhost:3000`; ubah dengan `E2E_BASE_URL`.
+- Browser: `E2E_CHANNEL=msedge` untuk Edge, atau `E2E_CHANNEL=` (kosong) untuk Chromium bawaan Playwright
+  (`npx playwright install chromium`). Di CI selalu Chromium bawaan.
+- Setiap tes memakai kode perangkat sendiri, jadi daftar antar-tes tidak saling mengganggu.
+- Hasil gagal (trace dan screenshot) ada di `frontend/test-results/` dan diunggah sebagai artefak oleh CI.
 
 ## Migrasi database
 
@@ -167,6 +192,7 @@ Kontrak lengkap (request, response, status code, batas): [docs/API.md](docs/API.
 | `ALLOWED_ORIGINS` | kosong | Origin tambahan yang boleh membuka WebSocket (pisah koma, `*` = semua). Kosong = hanya Origin dengan host sama dengan request |
 | `PROXY_HEADER` | kosong | Header IP klien dari reverse proxy tepercaya (mis. `X-Real-IP`) untuk rate limit. Kosong = IP koneksi. Jangan diisi bila backend bisa dijangkau langsung dari internet |
 | `CREATE_RATE_LIMIT` | `10` | Batas `POST /api/v1/notes` per IP per menit. Naikkan bila banyak pengguna berbagi satu IP |
+| `API_RATE_LIMIT` | `60` | Batas semua permintaan `/api/v1/notes/*` per IP per menit. Naikkan untuk E2E atau pengguna yang berbagi IP |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE` | `secret`, `notepad_db` | Hanya dipakai `docker-compose.yml` (lewat `.env`) |
 | `TEST_MYSQL_DSN` | kosong | Hanya untuk test integrasi, lihat bagian Test |
 | `WS_TOKEN_SECRET` | acak per proses | Kunci HMAC untuk token WebSocket catatan berpassword. Set nilai tetap bila backend dijalankan lebih dari satu replika |
@@ -182,7 +208,7 @@ klien harus menukar password lewat `POST /api/v1/notes/:slug/verify` dan menyert
 Perlindungan penyalahgunaan:
 
 - Judul maksimum 255 karakter dan isi maksimum 1 MiB. Melewati batas: HTTP `413`, WebSocket ditutup dengan kode 1009.
-- `POST /api/v1/notes`: 10 permintaan/menit per IP. `POST /api/v1/notes/:slug/verify`: 10 permintaan/menit per IP dan slug. Selebihnya `429` dengan header `Retry-After`.
+- `POST /api/v1/notes`: 10 permintaan/menit per IP (`CREATE_RATE_LIMIT`). `POST /api/v1/notes/:slug/verify`: 10 permintaan/menit per IP dan slug. Semua `/api/v1/notes/*`: 60 permintaan/menit per IP (`API_RATE_LIMIT`). `/api/v1/devices/me/*`: 120 permintaan/menit per IP. Selebihnya `429` dengan header `Retry-After`.
 - Tanpa header CORS secara default (frontend same-origin). Origin lain harus didaftarkan di `ALLOWED_ORIGINS`.
 - Koneksi WebSocket dengan header `Origin` asing ditolak (`403`). Klien tanpa `Origin` (non-browser) tetap diterima.
 - Pesan error internal (mis. kesalahan database) tidak dikirim ke klien. Log JSON tidak memuat query string, jadi `ws_token` tidak tercatat.

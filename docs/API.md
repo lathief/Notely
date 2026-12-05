@@ -11,7 +11,7 @@ Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`
 | Isi | 1 MiB (1.048.576 byte) | HTTP `413`, WS ditutup 1009 |
 | Body request | 2 MiB + 4 KiB | `413` dari server sebelum handler jalan |
 | Pesan WebSocket | 2 MiB + 4 KiB | Koneksi ditutup (1009) |
-| Semua `/api/v1/notes/*` | 60 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
+| Semua `/api/v1/notes/*` | 60 permintaan/menit per IP (env `API_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes` | 10 permintaan/menit per IP (env `CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes/:slug/verify` | 10 permintaan/menit per IP dan slug | `429` JSON + `Retry-After: 60` |
 

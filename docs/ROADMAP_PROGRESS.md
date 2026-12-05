@@ -7,7 +7,7 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 | --- | --- | --- | --- |
 | 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, PR #1 di-merge (CI hijau). Tindak lanjut: `fix/phase-0-followup` |
 | 1 Editor dan tema | `feat/phase-1-editor-theme` | 4 Tema gelap, 5 CodeMirror 6, 6 Toolbar | Selesai, PR #3 di-merge |
-| 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID | Selesai, menunggu review PR |
+| 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID (+ QR, E2E Playwright, tindak lanjut review) | Selesai, menunggu review PR |
 | 3 CRDT | `feat/phase-3-crdt-yjs` | 12 Relay Yjs, 13 Binding frontend, 14 Awareness, 15 Kompaksi | Belum |
 | 4 Riwayat versi | `feat/phase-4-version-history` | 16 Snapshot dan API, 17 UI dan restore | Belum |
 | 5 Offline | `feat/phase-5-offline-pwa` | 18 y-indexeddb, 19 PWA | Belum |
@@ -17,7 +17,7 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 
 ### Task 1: Test dan CI
 - Test unit: `pkg/slug`, `pkg/wstoken`, `usecase` (dengan `testutil.MemRepo`), `lib/noteFormat` (Vitest).
-- Workflow `.github/workflows/ci.yml`: gofmt, `go vet`, `go test -race` (dengan MySQL 8), typecheck, `npm test`, `npm run build`, `docker compose build`.
+- Workflow `.github/workflows/ci.yml`: gofmt, `go vet`, `go test -race` (dengan MySQL 8), typecheck, `npm test`, `npm run build`, `docker compose build`. Sejak tindak lanjut Phase 2, langkah `docker compose build` diganti job `e2e` yang membangun lewat compose lalu menjalankan Playwright.
 - `.gitattributes` memaksa LF untuk `*.go` agar `gofmt -l` bersih di Windows (`core.autocrlf=true`).
 - Testing Library belum ditambahkan karena belum ada test komponen. Ditambahkan di Task 4.
 
@@ -68,7 +68,7 @@ Migrasi baru: `000002_create_device_notes`, `000003_create_device_note_tags`. Ti
 
 ### Task 11: Ekspor/impor kode perangkat
 - Dialog "Perangkat": kode disamarkan bawaan, bisa ditampilkan dan disalin, dengan peringatan bahwa kode ini bukan akun. Impor menolak format tidak valid, meminta konfirmasi, lalu memeriksa jumlah catatan pada kode baru supaya salah ketik terlihat.
-- QR (opsional di rencana) tidak dibuat.
+- QR (opsional di rencana) ditambahkan setelah review, lihat "Tindak lanjut setelah review" di bawah.
 
 ### Hasil verifikasi
 - Backend: `gofmt` bersih, `go vet` bersih, `go test -race` lolos termasuk test integrasi MySQL 8.0 (migrasi up/down tiga tabel, `Touch`, daftar, tag, pencarian dengan data berbahasa Indonesia, kepemilikan lintas perangkat, CASCADE, presisi urutan).
@@ -77,9 +77,41 @@ Migrasi baru: `000002_create_device_notes`, `000003_create_device_note_tags`. Ti
 
 ### Catatan untuk phase berikutnya
 - Pencarian memindai catatan milik satu perangkat. Cukup untuk ratusan catatan per perangkat.
-- Interaksi klik dan ketik di browser baru diuji lewat skrip CDP sekali jalan, belum E2E otomatis di CI (Task 15 dan 21).
+- Interaksi klik dan ketik di browser awalnya hanya diuji lewat skrip CDP sekali jalan. Sudah diganti suite E2E Playwright otomatis di CI (lihat "Tindak lanjut setelah review"). Task 15 dan 21 tinggal menambah skenario untuk protokol Yjs, offline, riwayat, dan export.
 - Pencatatan terjadi saat catatan dibuka lewat REST. Catatan yang hanya diedit lewat WebSocket tanpa memuat ulang tetap sudah tercatat saat pertama dibuka, jadi tidak ada celah. Bila nanti ada klien yang langsung ke WebSocket tanpa REST, pencatatan perlu ditambahkan di sana.
 - Menghapus data browser membuat kode perangkat baru dan daftar lama tidak terlihat sampai kodenya diimpor kembali.
+
+### Tindak lanjut setelah review
+
+Keputusan yang diambil setelah laporan Phase 2:
+
+- **Pencarian tetap `LIKE`** (bukan FULLTEXT). Alasan teknis ada di [DATABASE.md](DATABASE.md#pencarian).
+- **Batas 10 tag atomik** dan **`/` kembali satu klik untuk pengguna baru**: sudah dijelaskan pada Task 8 dan 9.
+- **QR untuk kode perangkat** (`qrcode-generator`). Isinya hanya kode itu sendiri, bukan tautan impor: tautan yang otomatis
+  menerapkan kode memungkinkan pihak lain memindahkan perangkat korban ke kode miliknya lalu membaca catatan yang dibuat
+  sesudahnya. QR tampil hanya bersama kode yang ditampilkan, selalu hitam di atas putih, digambar sebagai SVG tanpa `innerHTML`.
+  Keterbacaannya dibuktikan dengan mendekode hasil render memakai `jsqr`, dan tes memuat kontrol negatif (QR rusak tidak terbaca).
+  Pemindaian lewat kamera di dalam aplikasi tidak dibuat: pengguna memindai dengan aplikasi kamera ponsel lalu menempel teksnya.
+- **Suite E2E Playwright** (`frontend/e2e/`, 7 skenario) berjalan di CI terhadap stack penuh, menggantikan job `docker compose build`:
+  1. pengguna baru: `/` membuat catatan, ketikan tersimpan ke MySQL (diperiksa lewat API), muat ulang, muncul di daftar;
+  2. toolbar Markdown, pintasan, dan undo;
+  3. daftar: pencarian (termasuk kata "rapat" yang rusak pada FULLTEXT), penanda kata, filter tag, tambah/hapus tag, lepas dari daftar;
+  4. kolaborasi dua browser: penulis mengetik, pembaca (tautan baca) melihatnya real-time dan tidak bisa mengubah;
+  5. kode perangkat: dipakai di browser lain, QR tampil, kode tersimpan setelah muat ulang;
+  6. catatan berpassword: gerbang, masuk daftar hanya setelah verifikasi, isi tidak bisa dicari tetapi judul bisa;
+  7. tema bertahan setelah muat ulang.
+
+  Diverifikasi: 7 lulus, 21 lulus pada `--repeat-each=3` (tidak ada tes acak), dan satu skenario terbukti gagal saat backend dimatikan.
+- **Dua perubahan backend untuk mendukung E2E:** `API_RATE_LIMIT` (batas umum `/api/v1/notes/*` yang sebelumnya tetap 60/menit) dan
+  koneksi MySQL yang diulang hingga 30 kali dengan jeda 2 detik. Yang kedua juga memperbaiki restart berulang pada boot pertama
+  (dicatat di Phase 1). Pada pengujian, backend menunggu MySQL dengan 3 percobaan ulang dan tidak restart.
+- `frontend/.dockerignore` ditambahkan: konteks build frontend sebelumnya mengirim ~22 MB karena menyertakan `node_modules`.
+
+Hasil verifikasi akhir: backend `gofmt` bersih, `go vet` bersih, `go test -race` lolos (termasuk integrasi MySQL 8.0 dan tes
+konkurensi tag); frontend typecheck, 153 test unit, dan build lolos; E2E 7 skenario lolos.
+
+Yang masih terbuka: skenario E2E untuk tempel teks besar (di atas 1 MiB) dan untuk koneksi WebSocket yang putus lalu tersambung
+ulang. Keduanya berkaitan dengan protokol baru Phase 3 dan offline Phase 5, jadi ditambahkan bersama fitur itu.
 
 ## Phase 1: Editor dan tampilan (`feat/phase-1-editor-theme`)
 
@@ -107,8 +139,8 @@ Tidak ada perubahan backend, API, skema database, atau environment variable.
 
 ### Catatan untuk phase berikutnya
 - Bundle utama 517 kB (169 kB gzip) karena CodeMirror, di atas ambang peringatan Vite 500 kB. Bahasa sudah dipisah. Pemisahan lebih lanjut ditunda.
-- Interaksi nyata di browser (mengetik, klik toolbar, pintasan, tempel besar) belum diuji otomatis. Baru ada test jsdom dan screenshot visual. Test E2E dijadwalkan di Task 15 dan 21.
-- Pada boot pertama dengan volume kosong, backend sempat restart beberapa kali karena healthcheck MySQL lulus saat server inisialisasi sementara masih jalan. Pulih sendiri berkat `restart: unless-stopped`, tapi sebaiknya backend mencoba ulang koneksi.
+- Interaksi nyata di browser (mengetik, klik toolbar, pintasan) awalnya hanya diuji lewat jsdom dan screenshot. Sekarang tercakup E2E Playwright (toolbar, pintasan, undo, tema). Tempel teks besar (di atas 1 MiB) belum punya skenario E2E; batasnya diuji di tingkat komponen dan backend.
+- Pada boot pertama dengan volume kosong, backend sempat restart beberapa kali karena healthcheck MySQL lulus saat server inisialisasi sementara masih jalan. Sudah diperbaiki: backend mencoba ulang koneksi (lihat "Tindak lanjut setelah review" Phase 2).
 - Dialog Bagikan masih mereset kedaluwarsa (lihat catatan Phase 0).
 
 ## Phase 0: tindak lanjut (`fix/phase-0-followup`)
@@ -120,4 +152,4 @@ Menutup temuan yang tersisa setelah PR #1.
 - **`PATCH settings`:** field yang tidak dikirim dibiarkan seperti semula (sebelumnya menghapus). Dialog Bagikan tidak mengirim `password` bila catatan sudah berpassword dan kolomnya dikosongkan, sesuai placeholder "kosongkan untuk tetap". Error internal tidak lagi bocor sebagai `400`: kini `403`, `404`, `410`, atau `500` generik.
 - **CORS:** tidak ada lagi `*`. Header CORS hanya dikirim untuk origin di `ALLOWED_ORIGINS`.
 - **Rate limit:** limiter umum kini membalas JSON + `Retry-After`. Batas pembuatan catatan bisa diatur lewat `CREATE_RATE_LIMIT` untuk pengguna yang berbagi IP.
-- **Belum diuji otomatis:** logika di `useCollabNote` dan `Editor` (butuh Testing Library, direncanakan di Task 4). Yang diuji: `checkLimits`, `api/client`, dan seluruh sisi backend.
+- **Pengujian:** saat tindak lanjut ini ditulis, logika `useCollabNote` dan banner `Editor` belum punya test. Sudah ditambahkan di Phase 1 Task 4 setelah Testing Library dipasang.

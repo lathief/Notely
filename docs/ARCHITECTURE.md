@@ -44,6 +44,7 @@ flowchart LR
 - **Daftar:** satu query `device_notes JOIN notes` dengan filter kedaluwarsa, filter tag (`EXISTS`), dan pencarian (`LIKE` per istilah), lalu satu query tambahan untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
 - **Pencarian:** istilah dari `domain.SearchTerms` (huruf/angka saja, jadi aman disisipkan sebagai parameter `LIKE`). Catatan berpassword hanya dicocokkan lewat judul dan `snippet`-nya `NULL` (isinya tidak dibuka). Alasan tidak memakai FULLTEXT ada di [DATABASE.md](DATABASE.md#pencarian).
 - **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar (dan pada pemuatan pertama dialihkan ke `/new` bila perangkat belum punya catatan sama sekali), `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
+- **QR:** `QrCode` menggambar matriks dari `qrcode-generator` (level koreksi M) sebagai SVG berisi satu `rect` putih dan satu `path` hitam, tanpa `innerHTML`, dengan zona hening 4 modul. QR selalu hitam di atas putih meski tema gelap, karena pemindai butuh kontras, dan hanya tampil bersamaan dengan kode yang ditampilkan (sama sensitifnya). QR hanya memuat kode apa adanya, bukan tautan: mengimpor dari tautan otomatis akan memungkinkan pihak lain memindahkan perangkat Anda ke kode miliknya dan membaca catatan yang Anda buat sesudahnya. Test membuktikan keterbacaan dengan mendekodenya memakai `jsqr`.
 
 ## Frontend (Phase 1)
 
@@ -79,3 +80,13 @@ flowchart TD
 | Repository dan migrasi | `internal/repository/mysql` | Butuh `TEST_MYSQL_DSN`, jika tidak dilewati. CI memakai service container MySQL 8 |
 | Frontend, logika murni | `frontend/src/lib/*.test.ts`, `src/api/*.test.ts` | Vitest, environment Node |
 | Frontend, hook dan komponen | `frontend/src/**/*.test.tsx` | Vitest + Testing Library, `// @vitest-environment jsdom`. `src/test/setup.ts` men-stub pengukuran teks untuk CodeMirror |
+| E2E | `frontend/e2e/*.spec.ts` | Playwright terhadap stack penuh (nginx + backend + MySQL), 7 skenario. Berurutan (satu worker) karena berbagi satu backend dan satu IP. CI memakai Chromium bawaan, lokal memakai Chrome terpasang. Batas rate dilonggarkan lewat `CREATE_RATE_LIMIT` dan `API_RATE_LIMIT` |
+
+Di CI, job `e2e` (menggantikan job build Docker terpisah) menjalankan `docker compose up --build`, menunggu `/health`, lalu
+`npm run e2e`. Bila gagal, laporan Playwright diunggah sebagai artefak dan log container dicetak.
+
+## Startup backend
+
+`cmd/api/main.go` mencoba koneksi MySQL hingga 30 kali dengan jeda 2 detik (`retry`), lalu menjalankan migrasi sekali.
+Hanya koneksi yang diulang karena kegagalan migrasi bukan masalah sementara. Ini menutup balapan boot pertama: healthcheck
+MySQL bisa lulus saat server inisialisasi sementara masih berjalan, lalu MySQL restart sebentar.
