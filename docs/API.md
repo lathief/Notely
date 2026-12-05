@@ -1,4 +1,4 @@
-# Kontrak API (berlaku sampai Phase 1, tidak berubah sejak Phase 0)
+# Kontrak API (sampai Phase 2)
 
 Basis: `/api/v1`. Semua body dan response berformat JSON. Error berbentuk `{"error": "<pesan>"}`.
 Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`; detailnya hanya ada di log.
@@ -15,7 +15,24 @@ Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`
 | `POST /notes` | 10 permintaan/menit per IP (env `CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes/:slug/verify` | 10 permintaan/menit per IP dan slug | `429` JSON + `Retry-After: 60` |
 
+| Semua `/api/v1/devices/me/*` | 120 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
+| Tag per catatan | 10 tag, 32 karakter per tag | `409` / `400` |
+| Pencarian | 1-5 istilah huruf/angka, minimal 2 karakter per istilah | `400` |
+| Ukuran halaman daftar | maksimum 100 (bawaan 20) | dibatasi otomatis |
+
 IP klien diambil dari header `PROXY_HEADER` bila di-set (di Docker Compose: `X-Real-IP` dari nginx).
+
+## Device ID (header `X-Device-ID`)
+
+Klien mengirim UUID perangkat di header `X-Device-ID` pada setiap permintaan API (UUID huruf besar atau kecil diterima dan
+dinormalkan ke huruf kecil). Server memakainya untuk mencatat catatan yang dibuka dan untuk endpoint `/devices/me`.
+
+- **Bukan autentikasi.** Siapa pun yang tahu UUID-nya bisa membaca daftar perangkat itu, termasuk `edit_slug`.
+- Pada endpoint catatan (`/notes/...`), header yang hilang atau tidak valid diperlakukan seperti tidak ada: permintaan tetap
+  berjalan, hanya tidak ada yang dicatat.
+- Pencatatan terjadi pada `POST /notes` (role `EDIT`), `GET /notes/:slug` untuk catatan tanpa password (role mengikuti slug),
+  dan `POST /notes/:slug/verify` yang berhasil. Kegagalan mencatat hanya masuk log dan tidak menggagalkan permintaan.
+- Pada endpoint `/devices/me/*`, header yang hilang atau tidak valid menghasilkan `400`.
 
 ## Endpoint
 
@@ -51,6 +68,57 @@ Sebelum perubahan ini, field yang tidak dikirim menghapus nilai lamanya (mengiri
 
 Frontend dilayani same-origin lewat nginx atau proxy Vite, sehingga tidak ada header CORS secara default.
 Isi `ALLOWED_ORIGINS` untuk mengizinkan frontend di origin lain memanggil API (juga berlaku untuk WebSocket).
+
+### `GET /api/v1/devices/me/notes`
+Daftar catatan perangkat (header `X-Device-ID` wajib). Catatan kedaluwarsa tidak ikut. Urutan: terakhir dibuka lebih dulu;
+pada pencarian, jumlah istilah yang cocok di judul lebih dulu, lalu terakhir dibuka.
+
+Query: `limit` (bawaan 20, maks 100), `offset` (bawaan 0), `tag` (dinormalkan, lihat di bawah), `q` (pencarian).
+`q` kosong atau hanya spasi berarti daftar biasa. Semua istilah di `q` harus muncul di judul atau isi.
+Catatan berpassword hanya cocok lewat judul dan tidak punya `snippet`.
+
+```json
+{
+  "items": [
+    {
+      "note_id": "uuid",
+      "slug": "edit_slug bila role EDIT, selain itu view_slug",
+      "role": "EDIT",
+      "title": "Notulen rapat",
+      "is_protected": false,
+      "expires_at": null,
+      "last_edited_at": "RFC3339",
+      "last_opened_at": "RFC3339",
+      "tags": ["kerja"],
+      "snippet": "hanya pada pencarian, maks. 160 karakter di sekitar istilah pertama"
+    }
+  ],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+- `200`. `items` selalu array (bukan `null`), `tags` juga.
+- `400`: `X-Device-ID` tidak valid, `tag` tidak valid, atau `q` tidak punya istilah (huruf/angka, minimal 2 karakter).
+
+### `DELETE /api/v1/devices/me/notes/:note_id`
+Melepas catatan dari daftar perangkat. Catatannya tidak dihapus dan tag perangkat ini untuk catatan itu ikut terhapus.
+- `204`. `400`: header tidak valid. `404`: catatan tidak ada di daftar perangkat ini.
+
+### `POST /api/v1/devices/me/notes/:note_id/tags`
+Body: `{"tag": "#Rapat Penting"}`. Tag dinormalkan: spasi di tepi dibuang, awalan `#` dibuang, huruf kecil, spasi di dalam
+menjadi `-`. Hanya huruf, angka, `_`, `-`; 1 sampai 32 karakter. Idempoten.
+- `200`: `{"tag": "rapat-penting"}` (bentuk tersimpan).
+- `400`: tag atau body tidak valid. `404`: catatan tidak ada di daftar perangkat ini.
+- `409`: catatan sudah punya 10 tag (tag yang sudah ada tetap diterima).
+
+### `DELETE /api/v1/devices/me/notes/:note_id/tags/:tag`
+Idempoten: menghapus tag yang tidak ada tetap `204`.
+- `204`. `400`: tag tidak valid. `404`: catatan tidak ada di daftar perangkat ini.
+
+### `GET /api/v1/devices/me/tags`
+Tag perangkat beserta jumlah catatan yang belum kedaluwarsa, terbanyak lebih dulu lalu urut abjad.
+- `200`: `{"tags": [{"tag": "kerja", "count": 3}]}` (`tags` selalu array).
 
 ### `GET /health`
 `200` `{"status": "ok"}`.

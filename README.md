@@ -5,7 +5,10 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 
 ## Fitur
 
-- Catatan baru dibuat sekali klik tanpa akun; URL edit (`/e/:slug`) dan URL baca (`/v/:slug`) terpisah
+- Catatan baru dibuat sekali klik tanpa akun (`/new`); URL edit (`/e/:slug`) dan URL baca (`/v/:slug`) terpisah
+- Halaman awal (`/`) menampilkan daftar catatan yang pernah dibuat atau dibuka di perangkat ini, dikenali lewat kode perangkat anonim (UUID di browser), tanpa login. Setiap catatan bisa diberi tag (maks. 10, per perangkat) dan daftar bisa difilter per tag
+- Pencarian judul dan isi catatan di daftar perangkat (tanpa membedakan huruf besar/kecil, termasuk sebagian kata), dengan cuplikan dan penanda kata yang cocok. Isi catatan berpassword tidak ikut dicari
+- Kode perangkat bisa disalin dan dipakai di browser lain untuk membuka daftar yang sama
 - Sinkronisasi real-time antar-tab dan antar-pengguna (WebSocket, broadcast per room)
 - Indikator pengguna aktif, status simpan (Menyimpan / Tersimpan / Offline), auto-reconnect
 - Mode hanya-baca lewat tautan view; edit memerlukan tautan edit
@@ -26,7 +29,7 @@ Rencana pengembangan dan progres per phase ada di [docs/ROADMAP_PROGRESS.md](doc
 
 ```
 Browser (React + TS + Tailwind)
-   │  REST /api/v1/notes  +  WS /ws/notes/:slug
+   │  REST /api/v1/notes, /api/v1/devices/me/*  (+ header X-Device-ID)  +  WS /ws/notes/:slug
    ▼
 Go Fiber API (nginx di frontend container mem-proxy /api dan /ws)
    ├── usecase  →  domain  ←  repository (MySQL)
@@ -38,9 +41,9 @@ Go Fiber API (nginx di frontend container mem-proxy /api dan /ws)
 ```
 backend/
   cmd/api/main.go              # entrypoint, config, graceful shutdown
-  internal/domain/             # entity Note, AccessMode, error domain
-  internal/usecase/            # logika bisnis (create, get, verify, save, settings)
-  internal/repository/mysql/   # implementasi NoteRepository
+  internal/domain/             # entity Note, AccessMode, device/tag/pencarian, error domain
+  internal/usecase/            # logika bisnis (catatan: create, get, verify, save, settings; perangkat: daftar, tag, cari)
+  internal/repository/mysql/   # implementasi NoteRepository dan DeviceNoteRepository
   internal/delivery/http/      # Fiber handler & route
   internal/delivery/ws/        # Hub & Room WebSocket
   internal/worker/             # cleanup catatan kedaluwarsa
@@ -51,9 +54,9 @@ backend/
 frontend/
   src/hooks/useCollabNote.ts   # koneksi WS, debounce, reconnect
   src/hooks/useTheme.ts        # store tema (sistem/terang/gelap)
-  src/components/              # Editor, CodeEditor, EditorToolbar, ThemeToggle, ShareModal, PasswordGate
-  src/lib/                     # deteksi format, perintah Markdown, bahasa editor, batas ukuran, tema
-  src/pages/                   # Home, Editor, Viewer, 404
+  src/components/              # Editor, CodeEditor, EditorToolbar, NoteList, DeviceSettingsModal, ThemeToggle, ShareModal, PasswordGate
+  src/lib/                     # deteksi format, perintah Markdown, bahasa editor, batas ukuran, tema, kode perangkat, tag, pencarian
+  src/pages/                   # Home (daftar), NewNote (/new), Editor, Viewer, 404
 docs/                          # kontrak API, skema database, arsitektur, progres roadmap
 .github/workflows/ci.yml       # CI
 docker-compose.yml
@@ -142,6 +145,11 @@ sebaiknya berisi satu statement. Detail skema: [docs/DATABASE.md](docs/DATABASE.
 | POST | `/api/v1/notes/:slug/verify` | Verifikasi password |
 | PUT | `/api/v1/notes/:edit_slug` | Simpan konten (optimistic versioning) |
 | PATCH | `/api/v1/notes/:edit_slug/settings` | Atur password (`password: ""` untuk menghapus) dan `ttl_hours` (`0` untuk menghapus). Field yang tidak dikirim tidak diubah |
+| GET | `/api/v1/devices/me/notes` | Daftar catatan perangkat (`limit`, `offset`, `tag`, `q`). Butuh header `X-Device-ID` |
+| DELETE | `/api/v1/devices/me/notes/:note_id` | Lepas catatan dari daftar perangkat (catatannya tidak dihapus) |
+| POST | `/api/v1/devices/me/notes/:note_id/tags` | Tambah tag (`{"tag": "kerja"}`) |
+| DELETE | `/api/v1/devices/me/notes/:note_id/tags/:tag` | Hapus tag |
+| GET | `/api/v1/devices/me/tags` | Daftar tag perangkat beserta jumlah catatan |
 | GET | `/health` | Health check |
 | WS | `/ws/notes/:slug` | Sinkronisasi real-time |
 
@@ -178,6 +186,15 @@ Perlindungan penyalahgunaan:
 - Tanpa header CORS secara default (frontend same-origin). Origin lain harus didaftarkan di `ALLOWED_ORIGINS`.
 - Koneksi WebSocket dengan header `Origin` asing ditolak (`403`). Klien tanpa `Origin` (non-browser) tetap diterima.
 - Pesan error internal (mis. kesalahan database) tidak dikirim ke klien. Log JSON tidak memuat query string, jadi `ws_token` tidak tercatat.
+
+Kode perangkat (Device ID):
+
+- Kode perangkat adalah UUID acak yang dibuat dan disimpan di `localStorage` browser, lalu dikirim lewat header `X-Device-ID`. Server memakainya hanya untuk mencatat catatan mana yang pernah dibuat atau dibuka perangkat itu.
+- **Kode perangkat bukan autentikasi.** Siapa pun yang tahu kodenya bisa membaca daftar catatan perangkat tersebut, termasuk `edit_slug` untuk catatan yang pernah diedit. Perlakukan seperti tautan edit: jangan dibagikan.
+- Menghapus data browser membuat kode baru dan daftar lama tidak terlihat lagi. Simpan kodenya (tombol "Perangkat") atau pakai di browser lain lewat fitur impor.
+- Catatan berpassword baru masuk daftar setelah password terverifikasi. Pencarian hanya mencocokkan judul catatan berpassword, tidak isinya, dan tidak menampilkan cuplikan.
+- Melepas catatan dari daftar tidak menghapus catatan itu. Catatan yang kedaluwarsa hilang dari daftar dan dihapus bersama relasinya oleh worker.
+- Permintaan dengan header `X-Device-ID` yang tidak valid diperlakukan seperti tanpa header pada endpoint catatan, dan ditolak `400` pada endpoint `/devices/me`.
 
 State WebSocket hidup di RAM satu instance backend — untuk skala lebih dari satu instance
 diperlukan pub/sub (mis. Redis) atau sticky session, dan `WS_TOKEN_SECRET` harus sama di

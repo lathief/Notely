@@ -1,4 +1,4 @@
-# Arsitektur (sampai Phase 1)
+# Arsitektur (sampai Phase 2)
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,28 @@ flowchart LR
 - Validasi ukuran ada di `domain.ValidateNoteInput`, dipakai oleh `usecase.SaveContent` dan oleh reader WebSocket.
 - Handler WebSocket menunggu goroutine penulis selesai sebelum return, karena Fiber mengembalikan `Conn` ke pool saat handler return.
 - Log: JSON ke stdout (`log/slog`). Log akses memakai path tanpa query string agar token WS tidak tercatat.
+
+## Perangkat, daftar catatan, tag, dan pencarian (Phase 2)
+
+```mermaid
+flowchart LR
+  B[Browser] -- "X-Device-ID di setiap request" --> MW[deviceIDMiddleware]
+  MW --> NH[NoteHandler: create / get / verify]
+  MW --> DH[DeviceHandler: /devices/me/*]
+  NH -- "touch (best-effort)" --> DU[DeviceUsecase]
+  DH --> DU
+  DU --> DR[(device_notes)]
+  DU --> TR[(device_note_tags)]
+  DR -- "FK ON DELETE CASCADE" --> N[(notes)]
+  TR -- "FK ON DELETE CASCADE" --> DR
+```
+
+- **Pencatatan:** `NoteHandler` memanggil `DeviceUsecase.Touch` setelah `POST /notes`, `GET /notes/:slug` (hanya catatan tanpa password), dan `POST /notes/:slug/verify` yang berhasil. Kegagalannya hanya masuk log supaya catatan tetap terbuka. Role `EDIT` tidak turun jadi `VIEW`.
+- **Middleware device ID:** header yang tidak valid diperlakukan seperti tidak ada. Hanya grup `/devices/me` yang menolaknya (`400`).
+- **Kepemilikan:** setiap query repository selalu memakai `device_id` dari header, tidak pernah dari parameter. Perangkat lain mendapat `404` untuk catatan/tag milik perangkat ini.
+- **Daftar:** satu query `device_notes JOIN notes` dengan filter kedaluwarsa, filter tag (`EXISTS`), dan pencarian (`LIKE` per istilah), lalu satu query tambahan untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
+- **Pencarian:** istilah dari `domain.SearchTerms` (huruf/angka saja, jadi aman disisipkan sebagai parameter `LIKE`). Catatan berpassword hanya dicocokkan lewat judul dan `snippet`-nya `NULL` (isinya tidak dibuka). Alasan tidak memakai FULLTEXT ada di [DATABASE.md](DATABASE.md#pencarian).
+- **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar, `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
 
 ## Frontend (Phase 1)
 
