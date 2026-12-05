@@ -161,6 +161,40 @@ func TestDeviceNoteTouch(t *testing.T) {
 	}
 }
 
+// Catatan yang dibuka berurutan dalam hitungan milidetik harus tetap terurut (bukan acak per detik).
+func TestDeviceNoteOrderHasSubSecondPrecision(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+
+	// Urutan id menaik = urutan dibuka. Hasil yang benar (terbaru dulu) berlawanan dengan tie-break id,
+	// jadi bila presisi waktu hanya detik, tes ini gagal.
+	ids := []string{"a1", "b2", "c3", "d4", "e5"}
+	for _, id := range ids {
+		if err := notes.Create(ctx, &domain.Note{ID: id, EditSlug: "e" + id, ViewSlug: "v" + id, Title: id, Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := devices.Touch(ctx, dev, id, domain.AccessModeEdit); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	items, _, err := devices.List(ctx, dev, domain.ListFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, it := range items {
+		if want := ids[len(ids)-1-i]; it.NoteID != want {
+			t.Fatalf("urutan #%d = %s, want %s (terbaru dibuka lebih dulu)", i, it.NoteID, want)
+		}
+	}
+}
+
 func TestDeviceNoteListAndRemove(t *testing.T) {
 	db := newTestDB(t)
 	if err := Migrate(db.DB); err != nil {

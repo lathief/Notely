@@ -171,7 +171,7 @@ func (r *deviceMySQLRepo) Touch(ctx context.Context, deviceID, noteID string, ro
 		VALUES (?, ?, ?) AS new
 		ON DUPLICATE KEY UPDATE
 			role = IF(new.role = 'EDIT', 'EDIT', device_notes.role),
-			last_opened_at = CURRENT_TIMESTAMP
+			last_opened_at = CURRENT_TIMESTAMP(3)
 	`, deviceID, noteID, string(role))
 	return err
 }
