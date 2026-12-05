@@ -25,6 +25,17 @@ func (r *MemRepo) Create(_ context.Context, n *domain.Note) error {
 	return nil
 }
 
+// ByID mengembalikan salinan catatan, atau nil bila tidak ada.
+func (r *MemRepo) ByID(id string) *domain.Note {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n, ok := r.Notes[id]; ok {
+		c := *n
+		return &c
+	}
+	return nil
+}
+
 func (r *MemRepo) FindBySlug(_ context.Context, slug string) (*domain.Note, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

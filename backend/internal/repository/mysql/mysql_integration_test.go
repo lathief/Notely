@@ -160,6 +160,94 @@ func TestDeviceNoteTouch(t *testing.T) {
 	}
 }
 
+func TestDeviceNoteListAndRemove(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+	const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+	mk := func(id string) {
+		t.Helper()
+		if err := notes.Create(ctx, &domain.Note{ID: id, EditSlug: "e-" + id, ViewSlug: "v-" + id, Title: "Judul " + id, Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"n1", "n2", "n3", "n4"} {
+		mk(id)
+	}
+	// waktu buka eksplisit supaya urutan pasti: n2 (terbaru), n1, n3(VIEW), n4 kedaluwarsa
+	for _, e := range []struct {
+		id   string
+		role domain.AccessMode
+		ago  int
+	}{{"n1", domain.AccessModeEdit, 20}, {"n2", domain.AccessModeEdit, 10}, {"n3", domain.AccessModeView, 30}, {"n4", domain.AccessModeEdit, 5}} {
+		if err := devices.Touch(ctx, dev, e.id, e.role); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE device_notes SET last_opened_at = NOW() - INTERVAL ? MINUTE WHERE device_id = ? AND note_id = ?", e.ago, dev, e.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := devices.Touch(ctx, other, "n1", domain.AccessModeEdit); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := notes.UpdateSettings(ctx, "n4", nil, &past); err != nil {
+		t.Fatal(err)
+	}
+	hash := "x"
+	if err := notes.UpdateSettings(ctx, "n2", &hash, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	items, total, err := devices.List(ctx, dev, domain.ListFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || len(items) != 3 {
+		t.Fatalf("total=%d items=%d, want 3 (n4 kedaluwarsa disembunyikan)", total, len(items))
+	}
+	wantIDs := []string{"n2", "n1", "n3"}
+	for i, id := range wantIDs {
+		if items[i].NoteID != id {
+			t.Fatalf("urutan #%d = %s, want %s", i, items[i].NoteID, id)
+		}
+	}
+	if !items[0].IsProtected || items[1].IsProtected {
+		t.Fatalf("is_protected salah: %+v", items)
+	}
+	if items[1].Slug != "e-n1" || items[2].Slug != "v-n3" || items[2].Role != domain.AccessModeView {
+		t.Fatalf("slug mengikuti role: %+v", items)
+	}
+
+	page, total, err := devices.List(ctx, dev, domain.ListFilter{Limit: 1, Offset: 1})
+	if err != nil || total != 3 || len(page) != 1 || page[0].NoteID != "n1" {
+		t.Fatalf("paginasi: %+v total=%d err=%v", page, total, err)
+	}
+
+	if err := devices.Remove(ctx, other, "n2"); err != domain.ErrNotInList {
+		t.Fatalf("perangkat lain: want ErrNotInList, got %v", err)
+	}
+	if err := devices.Remove(ctx, dev, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := devices.List(ctx, dev, domain.ListFilter{Limit: 10}); total != 2 {
+		t.Fatalf("total setelah hapus = %d, want 2", total)
+	}
+	// relasi perangkat lain tidak ikut terhapus dan catatannya tetap ada
+	if _, total, _ := devices.List(ctx, other, domain.ListFilter{Limit: 10}); total != 1 {
+		t.Fatalf("daftar perangkat lain berubah: total=%d", total)
+	}
+	if _, err := notes.FindBySlug(ctx, "e-n1"); err != nil {
+		t.Fatalf("catatan tidak boleh terhapus: %v", err)
+	}
+}
+
 func TestNoteRepository(t *testing.T) {
 	db := newTestDB(t)
 	if err := Migrate(db.DB); err != nil {

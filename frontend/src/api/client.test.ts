@@ -38,6 +38,24 @@ describe('api error handling', () => {
     expect(headers['X-Device-ID']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
 
+  it('listDeviceNotes menyusun query hanya untuk parameter yang diisi', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"items":[],"total":0,"limit":20,"offset":0}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.listDeviceNotes();
+    await api.listDeviceNotes({ limit: 20, offset: 40 });
+    const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0]);
+    expect(urls).toEqual(['/api/v1/devices/me/notes', '/api/v1/devices/me/notes?limit=20&offset=40']);
+  });
+
+  it('removeDeviceNote memakai DELETE dan menerima 204 tanpa body', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(api.removeDeviceNote('a/b')).resolves.toEqual({});
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v1/devices/me/notes/a%2Fb');
+    expect(init.method).toBe('DELETE');
+  });
+
   it('mengembalikan body JSON bila sukses', async () => {
     stubFetch('{"status":"SETTINGS_UPDATED"}', 200);
     await expect(api.updateSettings('e', { ttl_hours: 0 })).resolves.toEqual({ status: 'SETTINGS_UPDATED' });

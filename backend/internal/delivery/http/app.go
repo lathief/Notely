@@ -50,6 +50,7 @@ func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub
 	}
 	app.Use("/api/v1/notes", rateLimit(apiPerMinute, nil))
 	app.Use("/api/v1", deviceIDMiddleware)
+	registerDeviceRoutes(app, devices)
 	RegisterRoutes(app, uc, devices, hub, opts)
 	return app
 }

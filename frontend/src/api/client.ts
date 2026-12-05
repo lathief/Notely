@@ -1,4 +1,5 @@
 import { getDeviceId } from '../lib/deviceId';
+import type { DeviceNotePage } from '../types/device';
 import type { Note } from '../types/note';
 
 const API_BASE = '/api/v1';
@@ -44,6 +45,16 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   // Field yang tidak dikirim dibiarkan seperti semula di server; password "" atau ttl_hours 0 menghapus.
+  listDeviceNotes: (params: { limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    const query = qs.toString();
+    return request<DeviceNotePage>(`/devices/me/notes${query ? `?${query}` : ''}`);
+  },
+  /** Melepas catatan dari daftar perangkat ini. Catatannya sendiri tidak dihapus. */
+  removeDeviceNote: (noteId: string) =>
+    request<Record<string, never>>(`/devices/me/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }),
   updateSettings: (editSlug: string, payload: { password?: string; ttl_hours?: number }) =>
     request<{ status: string }>(`/notes/${encodeURIComponent(editSlug)}/settings`, {
       method: 'PATCH',

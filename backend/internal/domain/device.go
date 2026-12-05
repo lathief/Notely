@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var ErrInvalidDeviceID = errors.New("invalid device id")
@@ -21,8 +22,51 @@ func NormalizeDeviceID(s string) (string, error) {
 	return id, nil
 }
 
+var ErrNotInList = errors.New("note is not in the device list")
+
+const (
+	DefaultPageSize = 20
+	MaxPageSize     = 100
+)
+
+// DeviceNoteItem adalah satu baris daftar catatan sebuah perangkat.
+type DeviceNoteItem struct {
+	NoteID string `db:"note_id" json:"note_id"`
+	// Slug adalah edit_slug bila perangkat pernah mengedit, selain itu view_slug.
+	Slug         string     `db:"slug" json:"slug"`
+	Role         AccessMode `db:"role" json:"role"`
+	Title        string     `db:"title" json:"title"`
+	IsProtected  bool       `db:"is_protected" json:"is_protected"`
+	ExpiresAt    *time.Time `db:"expires_at" json:"expires_at"`
+	LastEditedAt time.Time  `db:"last_edited_at" json:"last_edited_at"`
+	LastOpenedAt time.Time  `db:"last_opened_at" json:"last_opened_at"`
+}
+
+type ListFilter struct {
+	Limit  int
+	Offset int
+}
+
+// Normalized membatasi ukuran halaman agar satu permintaan tidak menarik terlalu banyak baris.
+func (f ListFilter) Normalized() ListFilter {
+	if f.Limit <= 0 {
+		f.Limit = DefaultPageSize
+	}
+	if f.Limit > MaxPageSize {
+		f.Limit = MaxPageSize
+	}
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	return f
+}
+
 // DeviceNoteRepository menyimpan relasi antara perangkat (device ID) dan catatan yang pernah dibuat atau dibuka.
 type DeviceNoteRepository interface {
 	// Touch mencatat bahwa perangkat membuka catatan. Role EDIT tidak pernah diturunkan menjadi VIEW.
 	Touch(ctx context.Context, deviceID, noteID string, role AccessMode) error
+	// List mengembalikan catatan perangkat yang belum kedaluwarsa, terbaru dibuka lebih dulu, beserta total.
+	List(ctx context.Context, deviceID string, f ListFilter) ([]DeviceNoteItem, int, error)
+	// Remove melepas catatan dari daftar perangkat (catatannya sendiri tidak dihapus). ErrNotInList bila tidak ada.
+	Remove(ctx context.Context, deviceID, noteID string) error
 }

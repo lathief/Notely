@@ -44,6 +44,31 @@ func TestTouchNeverDowngradesEdit(t *testing.T) {
 	}
 }
 
+func TestListAndRemove(t *testing.T) {
+	uc, _, notes := newDeviceUC()
+	ctx := context.Background()
+	_ = notes.Create(ctx, &domain.Note{ID: "n1", EditSlug: "e1", ViewSlug: "v1", Title: "Satu"})
+	_ = uc.Touch(ctx, devA, &domain.Note{ID: "n1", AccessMode: domain.AccessModeEdit})
+
+	page, err := uc.List(ctx, devA, domain.ListFilter{Limit: 1000, Offset: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Limit != domain.MaxPageSize || page.Offset != 0 || page.Total != 1 || page.Items[0].Slug != "e1" {
+		t.Fatalf("hasil tidak sesuai: %+v", page)
+	}
+
+	if err := uc.Remove(ctx, devA, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := uc.Remove(ctx, devA, "n1"); !errors.Is(err, domain.ErrNotInList) {
+		t.Fatalf("want ErrNotInList, got %v", err)
+	}
+	if _, err := uc.List(ctx, "bukan-uuid", domain.ListFilter{}); !errors.Is(err, domain.ErrInvalidDeviceID) {
+		t.Fatalf("want ErrInvalidDeviceID, got %v", err)
+	}
+}
+
 func TestTouchWithoutOrInvalidDeviceID(t *testing.T) {
 	uc, devices, _ := newDeviceUC()
 	note := &domain.Note{ID: "n1", AccessMode: domain.AccessModeEdit}
