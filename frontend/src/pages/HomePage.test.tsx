@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceNoteItem, DeviceNotePage } from '../types/device';
 
@@ -33,16 +33,24 @@ const page = (items: DeviceNoteItem[], total = items.length): DeviceNotePage => 
 
 const renderHome = () =>
   render(
-    <MemoryRouter>
-      <HomePage />
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/new" element={<p>halaman catatan baru</p>} />
+      </Routes>
     </MemoryRouter>,
   );
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // reset (bukan clear): antrean mockResolvedValueOnce sisa tes sebelumnya tidak boleh bocor ke tes berikutnya
+  vi.resetAllMocks();
+  localStorage.clear(); // kode perangkat yang diimpor tes sebelumnya tidak boleh terbawa
   vi.mocked(api.listTags).mockResolvedValue({ tags: [] });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('HomePage: kode perangkat', () => {
   it('membuka dialog kode perangkat dari tombol Perangkat', async () => {
@@ -272,11 +280,43 @@ describe('HomePage', () => {
     expect(await screen.findByText('Terkunci')).toBeTruthy();
   });
 
-  it('menampilkan keadaan kosong dengan tombol buat catatan', async () => {
+  it('perangkat tanpa catatan pada kunjungan pertama langsung dibawa ke /new', async () => {
     list.mockResolvedValue(page([]));
     renderHome();
+    expect(await screen.findByText('halaman catatan baru')).toBeTruthy();
+  });
+
+  it('mengosongkan daftar sendiri tidak memicu pengalihan, hanya menampilkan keadaan kosong', async () => {
+    list.mockResolvedValue(page([item()]));
+    removeNote.mockResolvedValue({});
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderHome();
+
+    await userEvent.click(await screen.findByRole('button', { name: /Hapus Rapat mingguan dari daftar/ }));
     const link = await screen.findByRole('link', { name: 'Buat catatan pertama' });
     expect(link.getAttribute('href')).toBe('/new');
+    expect(screen.queryByText('halaman catatan baru')).toBeNull();
+  });
+
+  it('galat pada pemuatan pertama tidak dianggap daftar kosong dan tidak mengalihkan', async () => {
+    list.mockRejectedValue(new Error('Terlalu banyak permintaan, coba lagi sebentar.'));
+    renderHome();
+    expect((await screen.findByRole('alert')).textContent).toContain('Terlalu banyak permintaan');
+    expect(screen.queryByText('halaman catatan baru')).toBeNull();
+  });
+
+  it('kode perangkat yang diimpor dan tidak punya catatan tidak memicu pengalihan', async () => {
+    list.mockResolvedValueOnce(page([item()]));
+    renderHome();
+    await userEvent.click(await screen.findByRole('button', { name: 'Perangkat' }));
+
+    list.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.type(screen.getByLabelText('Kode perangkat lain'), 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+    await userEvent.click(screen.getByRole('button', { name: 'Pakai kode' }));
+
+    expect(await screen.findByText(/Belum ada catatan/)).toBeTruthy();
+    expect(screen.queryByText('halaman catatan baru')).toBeNull();
   });
 
   it('menampilkan pesan error bila daftar gagal dimuat', async () => {

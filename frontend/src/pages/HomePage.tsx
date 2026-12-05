@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import DeviceSettingsModal from '../components/DeviceSettingsModal';
 import NoteList from '../components/NoteList';
@@ -16,6 +16,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Terjadi kesalahan');
 
 export default function HomePage() {
+  const navigate = useNavigate();
   const [items, setItems] = useState<DeviceNoteItem[]>([]);
   const [total, setTotal] = useState(0);
   const [tags, setTags] = useState<TagCount[]>([]);
@@ -42,6 +43,10 @@ export default function HomePage() {
   // Hanya respons permintaan terbaru yang dipakai, supaya hasil pencarian lama tidak menimpa yang baru
   const requestId = useRef(0);
 
+  // Hanya pemuatan pertama: perangkat tanpa satu pun catatan langsung dibawa ke /new (alur satu klik tanpa akun).
+  // Mengosongkan daftar sendiri sesudahnya tidak memicu ini.
+  const firstLoad = useRef(true);
+
   const load = useCallback(async (tag: string | null, q: string) => {
     const id = ++requestId.current;
     setLoading(true);
@@ -49,6 +54,13 @@ export default function HomePage() {
     try {
       const page = await api.listDeviceNotes({ limit: PAGE_SIZE, tag: tag ?? undefined, q: q || undefined });
       if (id !== requestId.current) return;
+      if (firstLoad.current) {
+        firstLoad.current = false;
+        if (page.total === 0 && !tag && !q) {
+          navigate('/new', { replace: true });
+          return;
+        }
+      }
       setItems(page.items);
       setTotal(page.total);
     } catch (err) {
@@ -56,7 +68,7 @@ export default function HomePage() {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     void load(activeTag, activeQuery);
