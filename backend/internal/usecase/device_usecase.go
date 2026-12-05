@@ -63,20 +63,6 @@ func (u *DeviceUsecase) AddTag(ctx context.Context, deviceID, noteID, rawTag str
 	if err != nil {
 		return "", err
 	}
-	existing, err := u.repo.NoteTags(ctx, id, noteID)
-	if err != nil {
-		return "", err
-	}
-	for _, t := range existing {
-		if t == tag {
-			return tag, nil
-		}
-	}
-	// shortcut: cek batas dan insert tidak atomik, permintaan paralel dari satu perangkat bisa melebihi
-	// batas beberapa tag. Cukup untuk batas kenyamanan ini; ganti dengan INSERT bersyarat bila jadi batas keamanan.
-	if len(existing) >= domain.MaxTagsPerNote {
-		return "", domain.ErrTooManyTags
-	}
 	return tag, u.repo.AddTag(ctx, id, noteID, tag)
 }
 

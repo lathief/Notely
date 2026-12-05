@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -283,6 +284,66 @@ func TestDeviceNoteListAndRemove(t *testing.T) {
 	}
 }
 
+// Banyak permintaan paralel untuk catatan yang sama tidak boleh melewati batas tag.
+func TestAddTagLimitHoldsUnderConcurrency(t *testing.T) {
+	db := newTestDB(t)
+	if err := Migrate(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	notes := NewNoteMySQLRepository(db)
+	devices := NewDeviceNoteMySQLRepository(db)
+	const dev = "123e4567-e89b-12d3-a456-426614174000"
+	if err := notes.Create(ctx, &domain.Note{ID: "n1", EditSlug: "e1", ViewSlug: "v1", Title: "T", Version: 1, LastEditedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.Touch(ctx, dev, "n1", domain.AccessModeEdit); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 30
+	var wg sync.WaitGroup
+	results := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results <- devices.AddTag(ctx, dev, "n1", fmt.Sprintf("tag%02d", i))
+		}(i)
+	}
+	wg.Wait()
+	close(results)
+
+	var ok, tooMany int
+	for err := range results {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, domain.ErrTooManyTags):
+			tooMany++
+		default:
+			t.Fatalf("error tak terduga: %v", err)
+		}
+	}
+	var stored int
+	if err := db.Get(&stored, "SELECT COUNT(*) FROM device_note_tags WHERE note_id = 'n1'"); err != nil {
+		t.Fatal(err)
+	}
+	if stored != domain.MaxTagsPerNote || ok != domain.MaxTagsPerNote || tooMany != workers-domain.MaxTagsPerNote {
+		t.Fatalf("tersimpan=%d berhasil=%d ditolak=%d, want %d/%d/%d", stored, ok, tooMany, domain.MaxTagsPerNote, domain.MaxTagsPerNote, workers-domain.MaxTagsPerNote)
+	}
+
+	// tag yang sudah ada tetap diterima walau sudah di batas, dan tidak menambah baris
+	if err := devices.AddTag(ctx, dev, "n1", "tag00"); err != nil && !errors.Is(err, domain.ErrTooManyTags) {
+		t.Fatal(err)
+	}
+	var existing string
+	_ = db.Get(&existing, "SELECT tag FROM device_note_tags WHERE note_id = 'n1' ORDER BY tag LIMIT 1")
+	if err := devices.AddTag(ctx, dev, "n1", existing); err != nil {
+		t.Fatalf("tag yang sudah ada harus idempoten di batas: %v", err)
+	}
+}
+
 func TestDeviceNoteTags(t *testing.T) {
 	db := newTestDB(t)
 	if err := Migrate(db.DB); err != nil {
@@ -316,8 +377,21 @@ func TestDeviceNoteTags(t *testing.T) {
 			t.Fatalf("AddTag %v: %v", add, err)
 		}
 	}
-	if tags, _ := devices.NoteTags(ctx, dev, "n1"); len(tags) != 2 || tags[0] != "kerja" || tags[1] != "urgent" {
-		t.Fatalf("NoteTags n1 = %v (idempoten dan terurut)", tags)
+	tagsOf := func(noteID string) []string {
+		t.Helper()
+		items, _, err := devices.List(ctx, dev, domain.ListFilter{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if it.NoteID == noteID {
+				return it.Tags
+			}
+		}
+		return nil
+	}
+	if tags := tagsOf("n1"); len(tags) != 2 || tags[0] != "kerja" || tags[1] != "urgent" {
+		t.Fatalf("tags n1 = %v (idempoten dan terurut)", tags)
 	}
 
 	items, total, err := devices.List(ctx, dev, domain.ListFilter{Tag: "kerja", Limit: 10})
@@ -359,8 +433,9 @@ func TestDeviceNoteTags(t *testing.T) {
 	if err := devices.Remove(ctx, dev, "n1"); err != nil {
 		t.Fatal(err)
 	}
-	if tags, _ := devices.NoteTags(ctx, dev, "n1"); len(tags) != 0 {
-		t.Fatalf("tag n1 seharusnya terhapus: %v", tags)
+	var leftover int
+	if err := db.Get(&leftover, "SELECT COUNT(*) FROM device_note_tags WHERE note_id = 'n1'"); err != nil || leftover != 0 {
+		t.Fatalf("tag n1 seharusnya terhapus: count=%d err=%v", leftover, err)
 	}
 	if err := devices.RemoveTag(ctx, dev, "n3", "tidak-ada"); err != nil {
 		t.Fatalf("RemoveTag untuk tag yang tidak ada harus idempoten: %v", err)

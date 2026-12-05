@@ -2,12 +2,12 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
 	"notely/internal/domain"
 
-	driver "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -176,22 +176,44 @@ func (r *deviceMySQLRepo) Touch(ctx context.Context, deviceID, noteID string, ro
 	return err
 }
 
-func (r *deviceMySQLRepo) NoteTags(ctx context.Context, deviceID, noteID string) ([]string, error) {
-	tags := []string{}
-	err := r.db.SelectContext(ctx, &tags, "SELECT tag FROM device_note_tags WHERE device_id = ? AND note_id = ? ORDER BY tag", deviceID, noteID)
-	return tags, err
-}
-
-func (r *deviceMySQLRepo) AddTag(ctx context.Context, deviceID, noteID, tag string) error {
-	// Bukan INSERT IGNORE: IGNORE mengubah pelanggaran foreign key menjadi warning, padahal itu sinyal "tidak ada di daftar".
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO device_note_tags (device_id, note_id, tag) VALUES (?, ?, ?)
-		ON DUPLICATE KEY UPDATE tag = device_note_tags.tag`, deviceID, noteID, tag)
-	var me *driver.MySQLError
-	if errors.As(err, &me) && me.Number == errnoFKViolation {
-		return domain.ErrNotInList
+// AddTag mengunci baris device_notes (FOR UPDATE) selama menghitung dan menyisipkan, sehingga permintaan paralel
+// untuk catatan yang sama berjalan bergantian dan batas MaxTagsPerNote tidak bisa dilewati.
+func (r *deviceMySQLRepo) AddTag(ctx context.Context, deviceID, noteID, tag string) (err error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var locked int
+	if err = tx.GetContext(ctx, &locked, "SELECT 1 FROM device_notes WHERE device_id = ? AND note_id = ? FOR UPDATE", deviceID, noteID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = domain.ErrNotInList
+		}
+		return err
+	}
+
+	var exists, count int
+	if err = tx.GetContext(ctx, &exists, "SELECT COUNT(*) FROM device_note_tags WHERE device_id = ? AND note_id = ? AND tag = ?", deviceID, noteID, tag); err != nil {
+		return err
+	}
+	if exists == 0 {
+		if err = tx.GetContext(ctx, &count, "SELECT COUNT(*) FROM device_note_tags WHERE device_id = ? AND note_id = ?", deviceID, noteID); err != nil {
+			return err
+		}
+		if count >= domain.MaxTagsPerNote {
+			err = domain.ErrTooManyTags
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO device_note_tags (device_id, note_id, tag) VALUES (?, ?, ?)", deviceID, noteID, tag); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *deviceMySQLRepo) RemoveTag(ctx context.Context, deviceID, noteID, tag string) error {

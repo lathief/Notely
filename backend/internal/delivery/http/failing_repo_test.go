@@ -22,10 +22,6 @@ func (failingDeviceRepo) List(context.Context, string, domain.ListFilter) ([]dom
 
 func (failingDeviceRepo) Remove(context.Context, string, string) error { return errSecret }
 
-func (failingDeviceRepo) NoteTags(context.Context, string, string) ([]string, error) {
-	return nil, errSecret
-}
-
 func (failingDeviceRepo) AddTag(context.Context, string, string, string) error { return errSecret }
 
 func (failingDeviceRepo) RemoveTag(context.Context, string, string, string) error { return errSecret }

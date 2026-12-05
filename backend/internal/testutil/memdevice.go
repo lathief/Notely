@@ -36,12 +36,6 @@ func (r *MemDeviceRepo) sortedTags(k string) []string {
 	return tags
 }
 
-func (r *MemDeviceRepo) NoteTags(_ context.Context, deviceID, noteID string) ([]string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sortedTags(key(deviceID, noteID)), nil
-}
-
 func (r *MemDeviceRepo) AddTag(_ context.Context, deviceID, noteID, tag string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -51,6 +45,9 @@ func (r *MemDeviceRepo) AddTag(_ context.Context, deviceID, noteID, tag string) 
 	}
 	if r.Tags[k] == nil {
 		r.Tags[k] = map[string]bool{}
+	}
+	if !r.Tags[k][tag] && len(r.Tags[k]) >= domain.MaxTagsPerNote {
+		return domain.ErrTooManyTags
 	}
 	r.Tags[k][tag] = true
 	return nil

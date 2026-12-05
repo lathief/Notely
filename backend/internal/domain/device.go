@@ -142,9 +142,8 @@ type DeviceNoteRepository interface {
 	// Remove melepas catatan dari daftar perangkat (catatannya sendiri tidak dihapus). ErrNotInList bila tidak ada.
 	Remove(ctx context.Context, deviceID, noteID string) error
 
-	// NoteTags mengembalikan tag sebuah catatan milik perangkat (kosong bila tidak ada).
-	NoteTags(ctx context.Context, deviceID, noteID string) ([]string, error)
-	// AddTag idempoten. ErrNotInList bila catatan tidak ada di daftar perangkat.
+	// AddTag idempoten dan atomik terhadap batas: ErrTooManyTags bila catatan sudah punya MaxTagsPerNote tag
+	// lain (tag yang sudah ada tetap diterima). ErrNotInList bila catatan tidak ada di daftar perangkat.
 	AddTag(ctx context.Context, deviceID, noteID, tag string) error
 	// RemoveTag idempoten. ErrNotInList bila catatan tidak ada di daftar perangkat.
 	RemoveTag(ctx context.Context, deviceID, noteID, tag string) error
