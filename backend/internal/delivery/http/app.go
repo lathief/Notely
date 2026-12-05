@@ -22,7 +22,7 @@ const (
 
 	defaultCreatePerMinute = 10
 	verifyPerMinute        = 10
-	apiPerMinute           = 60
+	defaultAPIPerMinute    = 60
 )
 
 type Options struct {
@@ -33,6 +33,8 @@ type Options struct {
 	ProxyHeader string
 	// CreateLimitPerMinute: batas POST /notes per IP per menit. 0 = default (10).
 	CreateLimitPerMinute int
+	// APILimitPerMinute: batas semua /api/v1/notes/* per IP per menit. 0 = default (60).
+	APILimitPerMinute int
 }
 
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
@@ -48,7 +50,11 @@ func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub
 	if len(opts.AllowedOrigins) > 0 {
 		app.Use(cors.New(cors.Config{AllowOrigins: strings.Join(opts.AllowedOrigins, ",")}))
 	}
-	app.Use("/api/v1/notes", rateLimit(apiPerMinute, nil))
+	apiLimit := opts.APILimitPerMinute
+	if apiLimit <= 0 {
+		apiLimit = defaultAPIPerMinute
+	}
+	app.Use("/api/v1/notes", rateLimit(apiLimit, nil))
 	app.Use("/api/v1", deviceIDMiddleware)
 	registerDeviceRoutes(app, devices)
 	RegisterRoutes(app, uc, devices, hub, opts)

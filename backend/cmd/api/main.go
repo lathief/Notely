@@ -28,8 +28,12 @@ func main() {
 		dsn = "root:secret@tcp(127.0.0.1:3306)/notepad_db?parseTime=true"
 	}
 
-	db, err := sqlx.Connect("mysql", dsn)
-	if err != nil {
+	var db *sqlx.DB
+	// Hanya koneksi yang diulang. Kegagalan migrasi bukan masalah sementara, jadi tidak diulang.
+	if err := retry(30, 2*time.Second, time.Sleep, func() (err error) {
+		db, err = sqlx.Connect("mysql", dsn)
+		return err
+	}); err != nil {
 		fatal("gagal koneksi ke MySQL", err)
 	}
 	if err := mysql.Migrate(db.DB); err != nil {
@@ -53,6 +57,7 @@ func main() {
 		ProxyHeader:    os.Getenv("PROXY_HEADER"),
 
 		CreateLimitPerMinute: envInt("CREATE_RATE_LIMIT"),
+		APILimitPerMinute:    envInt("API_RATE_LIMIT"),
 	})
 
 	port := os.Getenv("PORT")

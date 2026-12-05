@@ -140,6 +140,18 @@ func TestCreateLimitIsConfigurable(t *testing.T) {
 	}
 }
 
+func TestAPILimitIsConfigurable(t *testing.T) {
+	app, _ := newAppOpts(t, httpd.Options{APILimitPerMinute: 3})
+	for i := 1; i <= 3; i++ {
+		if got := do(t, app, "GET", "/api/v1/notes/tidak-ada", "").StatusCode; got != 404 {
+			t.Fatalf("request %d: status %d, want 404", i, got)
+		}
+	}
+	if got := do(t, app, "GET", "/api/v1/notes/tidak-ada", "").StatusCode; got != 429 {
+		t.Fatalf("status %d, want 429", got)
+	}
+}
+
 func TestGeneralRateLimitReturnsJSON(t *testing.T) {
 	app, _ := newApp(t)
 	var resp *http.Response
