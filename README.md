@@ -12,7 +12,7 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 - Sinkronisasi real-time antar-tab dan antar-pengguna (WebSocket, broadcast per room)
 - Indikator pengguna aktif, status simpan (Menyimpan / Tersimpan / Offline), auto-reconnect
 - Mode hanya-baca lewat tautan view; edit memerlukan tautan edit
-- Password opsional dan masa kedaluwarsa (1 jam - 30 hari), pembersihan otomatis tiap 15 menit
+- Password opsional dan masa kedaluwarsa (dialog Bagikan menawarkan 1 jam, 24 jam, 7 hari, atau 30 hari; API menerima jumlah jam positif berapa pun), pembersihan otomatis tiap 15 menit
 - Debounce 2 detik untuk flush ke MySQL + optimistic versioning di level database
 - Frontend responsif (mobile & desktop) dengan Tailwind CSS
 - Editor dengan pratinjau: Markdown (heading, list, daftar centang, tabel, kode, tautan), JSON (pretty-print), CSV/TSV (tabel), dan teks/kode (nomor baris). Format dideteksi dari ekstensi judul atau isi catatan
@@ -41,25 +41,32 @@ Go Fiber API (nginx di frontend container mem-proxy /api dan /ws)
 
 ```
 backend/
-  cmd/api/main.go              # entrypoint, config, graceful shutdown
+  cmd/api/main.go              # entrypoint, config env, graceful shutdown
+  cmd/api/retry.go             # ulang koneksi MySQL saat start
   internal/domain/             # entity Note, AccessMode, device/tag/pencarian, error domain
   internal/usecase/            # logika bisnis (catatan: create, get, verify, save, settings; perangkat: daftar, tag, cari)
   internal/repository/mysql/   # implementasi NoteRepository dan DeviceNoteRepository
-  internal/delivery/http/      # Fiber handler & route
-  internal/delivery/ws/        # Hub & Room WebSocket
+  internal/delivery/http/      # Fiber: app.go (middleware, rate limit), note_handler.go (catatan + endpoint WebSocket), device_handler.go
+  internal/delivery/ws/        # Hub & Room (state catatan di RAM, flush ke MySQL)
   internal/worker/             # cleanup catatan kedaluwarsa
   internal/testutil/           # fake repository untuk test
   pkg/slug/                    # generator slug acak
   pkg/wstoken/                 # token HMAC WebSocket
   migrations/                  # skema MySQL (*.up.sql / *.down.sql, di-embed ke binary)
 frontend/
+  src/api/client.ts            # klien REST (menyertakan X-Device-ID)
   src/hooks/useCollabNote.ts   # koneksi WS, debounce, reconnect
   src/hooks/useTheme.ts        # store tema (sistem/terang/gelap)
+  src/hooks/useDebounced.ts    # debounce nilai (pencarian)
   src/components/              # Editor, CodeEditor, EditorToolbar, NoteList, DeviceSettingsModal, QrCode, ThemeToggle, ShareModal, PasswordGate
   src/lib/                     # deteksi format, perintah Markdown, bahasa editor, batas ukuran, tema, kode perangkat, tag, pencarian
   src/pages/                   # Home (daftar), NewNote (/new), Editor, Viewer, 404
+  src/types/                   # tipe Note, WSMessage, DeviceNoteItem
+  src/test/setup.ts            # stub untuk Vitest (jsdom)
   e2e/                         # tes E2E Playwright (dijalankan terhadap stack penuh)
   playwright.config.ts
+  Dockerfile, nginx.conf       # build statis + proxy /api dan /ws ke backend
+backend/Dockerfile
 docs/                          # kontrak API, skema database, arsitektur, progres roadmap
 .github/workflows/ci.yml       # CI
 docker-compose.yml
@@ -94,7 +101,7 @@ dengan jeda 2 detik sebelum menyerah. Hanya koneksi yang diulang. Kegagalan migr
 
 ## Menjalankan secara lokal (tanpa Docker)
 
-Butuh MySQL 8 dan Go 1.26+, Node 22+.
+Butuh MySQL 8.0.19+ (pencatatan perangkat memakai sintaks alias baris `INSERT ... AS new`), Go 1.26+, dan Node 22+.
 
 ```bash
 # 1. Database kosong (tabel dibuat backend lewat migrasi saat start)
@@ -179,7 +186,8 @@ sebaiknya berisi satu statement. Detail skema: [docs/DATABASE.md](docs/DATABASE.
 | WS | `/ws/notes/:slug` | Sinkronisasi real-time |
 
 Pesan WebSocket: klien kirim `CONTENT_UPDATE`; server mengirim `INIT_STATE`,
-`CONTENT_BROADCAST`, `PRESENCE_UPDATE`, dan `SYNC_SAVED`.
+`CONTENT_BROADCAST`, `PRESENCE_UPDATE`, dan `SYNC_SAVED`. Koneksi yang tidak mengirim pesan selama 60 detik ditutup server
+dan frontend menyambung ulang otomatis.
 
 Kontrak lengkap (request, response, status code, batas): [docs/API.md](docs/API.md).
 
@@ -187,15 +195,16 @@ Kontrak lengkap (request, response, status code, batas): [docs/API.md](docs/API.
 
 | Nama | Default | Keterangan |
 | --- | --- | --- |
-| `MYSQL_DSN` | `root:secret@tcp(127.0.0.1:3306)/notepad_db?parseTime=true` | DSN MySQL |
-| `PORT` | `8080` | Port HTTP backend |
+| `MYSQL_DSN` | `root:secret@tcp(127.0.0.1:3306)/notepad_db?parseTime=true` | DSN MySQL. Di Docker Compose dirakit dari `MYSQL_ROOT_PASSWORD` dan `MYSQL_DATABASE` (tidak dibaca langsung dari `.env`) |
+| `PORT` | `8080` | Port HTTP backend. Di Docker Compose tetap `8080` |
 | `ALLOWED_ORIGINS` | kosong | Origin tambahan yang boleh membuka WebSocket (pisah koma, `*` = semua). Kosong = hanya Origin dengan host sama dengan request |
-| `PROXY_HEADER` | kosong | Header IP klien dari reverse proxy tepercaya (mis. `X-Real-IP`) untuk rate limit. Kosong = IP koneksi. Jangan diisi bila backend bisa dijangkau langsung dari internet |
-| `CREATE_RATE_LIMIT` | `10` | Batas `POST /api/v1/notes` per IP per menit. Naikkan bila banyak pengguna berbagi satu IP |
-| `API_RATE_LIMIT` | `60` | Batas semua permintaan `/api/v1/notes/*` per IP per menit. Naikkan untuk E2E atau pengguna yang berbagi IP |
+| `PROXY_HEADER` | kosong | Header IP klien dari reverse proxy tepercaya (mis. `X-Real-IP`) untuk rate limit. Kosong = IP koneksi. Jangan diisi bila backend bisa dijangkau langsung dari internet. Di Docker Compose nilainya tetap `X-Real-IP` (diatur di `docker-compose.yml`, bukan dari `.env`) |
+| `CREATE_RATE_LIMIT` | `10` | Batas `POST /api/v1/notes` per IP per menit. Naikkan bila banyak pengguna berbagi satu IP. Kosong, `0`, atau nilai tidak valid memakai default (`0` bukan "tanpa batas") |
+| `API_RATE_LIMIT` | `60` | Batas semua permintaan `/api/v1/notes/*` per IP per menit. Naikkan untuk E2E atau pengguna yang berbagi IP. Aturan nilai sama dengan `CREATE_RATE_LIMIT` |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE` | `secret`, `notepad_db` | Hanya dipakai `docker-compose.yml` (lewat `.env`) |
 | `TEST_MYSQL_DSN` | kosong | Hanya untuk test integrasi, lihat bagian Test |
-| `WS_TOKEN_SECRET` | acak per proses | Kunci HMAC untuk token WebSocket catatan berpassword. Set nilai tetap bila backend dijalankan lebih dari satu replika |
+| `E2E_BASE_URL`, `E2E_CHANNEL` | `http://localhost:3000`, `chrome` (lokal) | Hanya untuk E2E Playwright, lihat bagian E2E |
+| `WS_TOKEN_SECRET` | acak per proses | Kunci HMAC untuk token WebSocket catatan berpassword. Set nilai tetap bila backend dijalankan lebih dari satu replika. **Di Docker Compose** bila tidak diisi dipakai nilai tetap `dev-only-ganti-di-produksi` (bukan acak), jadi wajib diganti di `.env` untuk produksi |
 
 ## Catatan keamanan
 
@@ -204,6 +213,11 @@ sebagai hash bcrypt. Catatan berpassword tidak membocorkan isi lewat HTTP maupun
 klien harus menukar password lewat `POST /api/v1/notes/:slug/verify` dan menyertakan
 `ws_token` (HMAC, berlaku 10 menit, terikat ke id catatan) di query WebSocket
 `/ws/notes/:slug?token=...`. Tanpa token valid koneksi ditutup (kode 1008).
+
+Batas perlindungan password: password melindungi pembacaan isi dan sinkronisasi WebSocket. `PUT /api/v1/notes/:edit_slug`
+dan `PATCH /api/v1/notes/:edit_slug/settings` hanya memeriksa bahwa slug adalah `edit_slug`, tidak memeriksa password,
+sehingga pemegang `edit_slug` bisa menimpa isi serta mengganti atau menghapus password. Judul catatan berpassword juga tetap
+terlihat lewat `GET /api/v1/notes/:slug`.
 
 Perlindungan penyalahgunaan:
 

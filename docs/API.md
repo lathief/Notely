@@ -1,7 +1,23 @@
 # Kontrak API (sampai Phase 2)
 
-Basis: `/api/v1`. Semua body dan response berformat JSON. Error berbentuk `{"error": "<pesan>"}`.
+Basis REST: `/api/v1`. Di luar basis itu hanya ada `GET /health` dan WebSocket `/ws/notes/:slug`.
+Semua body dan response REST berformat JSON. Error berbentuk `{"error": "<pesan>"}`.
 Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`; detailnya hanya ada di log.
+
+Tidak ada spesifikasi OpenAPI/Swagger di repositori ini. Dokumen ini adalah satu-satunya kontrak API tertulis.
+
+## Autentikasi
+
+Tidak ada akun, sesi, atau token login. Hak akses ditentukan oleh slug di URL:
+
+- `edit_slug` memberi akses `EDIT`, `view_slug` memberi akses `VIEW` (hanya baca). Keduanya berfungsi sebagai bearer token.
+- Catatan berpassword butuh password lewat `POST /notes/:slug/verify`, yang mengembalikan `ws_token` untuk WebSocket.
+  Password melindungi pembacaan isi (`GET` menyembunyikan `content`, WebSocket butuh token). `title` dan metadata lain
+  tetap dikirim oleh `GET /notes/:slug`.
+- **Password tidak diperiksa oleh `PUT /notes/:edit_slug` maupun `PATCH /notes/:edit_slug/settings`.** Kedua endpoint hanya
+  memeriksa bahwa slug adalah `edit_slug`. Pemegang `edit_slug` bisa menimpa isi, mengganti, atau menghapus password tanpa
+  mengetahui passwordnya. Perlakukan `edit_slug` sebagai kunci tertinggi.
+- Header `X-Device-ID` (lihat bagian di bawah) hanya penanda daftar catatan perangkat, bukan autentikasi.
 
 ## Batas
 
@@ -14,11 +30,15 @@ Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`
 | Semua `/api/v1/notes/*` | 60 permintaan/menit per IP (env `API_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes` | 10 permintaan/menit per IP (env `CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes/:slug/verify` | 10 permintaan/menit per IP dan slug | `429` JSON + `Retry-After: 60` |
-
 | Semua `/api/v1/devices/me/*` | 120 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
 | Tag per catatan | 10 tag, 32 karakter per tag | `409` / `400` |
 | Pencarian | 1-5 istilah huruf/angka, minimal 2 karakter per istilah | `400` |
 | Ukuran halaman daftar | maksimum 100 (bawaan 20) | dibatasi otomatis |
+
+Batas `/api/v1/notes/*` dan `POST /notes` dihitung terpisah (satu permintaan `POST /notes` dihitung di keduanya).
+`API_RATE_LIMIT` dan `CREATE_RATE_LIMIT` kosong, `0`, atau bukan bilangan bulat tidak negatif berarti memakai nilai bawaan
+(nilai yang tidak valid juga memunculkan peringatan di log). `0` bukan "tanpa batas".
+`GET /health` dan WebSocket tidak kena batas ini.
 
 IP klien diambil dari header `PROXY_HEADER` bila di-set (di Docker Compose: `X-Real-IP` dari nginx).
 
@@ -48,26 +68,30 @@ Membuat catatan kosong.
 
 ### `POST /api/v1/notes/:slug/verify`
 Body: `{"password": "..."}`.
-- `200`: `{"note": <Note>, "ws_token": "<token>"}`. Token berlaku 10 menit dan terikat ke id catatan.
-- `401`: password salah. `404`: catatan tidak ada. `429`: terlalu banyak percobaan.
+- `200`: `{"note": <Note>, "ws_token": "<token>"}`. Token berlaku 10 menit dan terikat ke id catatan. Catatan tanpa password
+  selalu lolos (juga mendapat `ws_token`), berapa pun isi `password`.
+- `400`: body bukan JSON yang valid.
+- `401`: verifikasi gagal. Ini juga respons untuk slug yang tidak ada atau catatan yang kedaluwarsa (pesan tetap
+  `Password salah`), jadi endpoint ini tidak membocorkan apakah sebuah slug ada.
+- `404`: hanya bila catatan hilang di antara verifikasi dan pembacaan ulang (jarang).
+- `429`: terlalu banyak percobaan.
 
 ### `PUT /api/v1/notes/:edit_slug`
 Body: `{"title": "", "content": "", "version": 1}`. Judul kosong menjadi `Untitled Note`.
+Pemeriksaan akses dilakukan lebih dulu daripada pembacaan body.
 - `200`: `{"version": <baru>, "status": "SAVED"}`.
-- `400`: body tidak valid. `403`: bukan `edit_slug`. `409`: `version` usang. `413`: melewati batas ukuran.
+- `400`: body bukan JSON yang valid (atau `version` bukan bilangan bulat tidak negatif).
+- `403`: slug bukan `edit_slug`, tidak ada, atau kedaluwarsa (respons sama untuk ketiganya).
+- `409`: `version` usang. `413`: melewati batas ukuran.
 
 ### `PATCH /api/v1/notes/:edit_slug/settings`
 Body: `{"password": "<atau kosong untuk hapus>", "ttl_hours": 24}`. `expires_in_hours` diterima sebagai alias `ttl_hours`.
 Field yang tidak dikirim dibiarkan seperti semula. `password: ""` menghapus password, dan `ttl_hours` ≤ 0 menghapus kedaluwarsa.
+API tidak membatasi nilai maksimum `ttl_hours`. Dialog Bagikan di frontend hanya menawarkan 1, 24, 168 (7 hari), dan 720 (30 hari) jam,
+atau tanpa kedaluwarsa.
 - `200`: `{"status": "SETTINGS_UPDATED"}`.
-- `400`: body tidak valid. `403`: bukan `edit_slug`. `404`: tidak ada. `410`: kedaluwarsa.
-
-Sebelum perubahan ini, field yang tidak dikirim menghapus nilai lamanya (mengirim hanya `ttl_hours` menghapus password).
-
-## CORS
-
-Frontend dilayani same-origin lewat nginx atau proxy Vite, sehingga tidak ada header CORS secara default.
-Isi `ALLOWED_ORIGINS` untuk mengizinkan frontend di origin lain memanggil API (juga berlaku untuk WebSocket).
+- `400`: body bukan JSON yang valid.
+- `403`: bukan `edit_slug`. `404`: slug tidak ada. `410`: kedaluwarsa.
 
 ### `GET /api/v1/devices/me/notes`
 Daftar catatan perangkat (header `X-Device-ID` wajib). Catatan kedaluwarsa tidak ikut. Urutan: terakhir dibuka lebih dulu;
@@ -121,7 +145,12 @@ Tag perangkat beserta jumlah catatan yang belum kedaluwarsa, terbanyak lebih dul
 - `200`: `{"tags": [{"tag": "kerja", "count": 3}]}` (`tags` selalu array).
 
 ### `GET /health`
-`200` `{"status": "ok"}`.
+`200` `{"status": "ok"}`. Tidak menyentuh database, jadi hanya menandakan proses backend hidup.
+
+## CORS
+
+Frontend dilayani same-origin lewat nginx atau proxy Vite, sehingga tidak ada header CORS secara default.
+Isi `ALLOWED_ORIGINS` untuk mengizinkan frontend di origin lain memanggil API (juga berlaku untuk WebSocket).
 
 ## Objek Note
 
@@ -145,10 +174,15 @@ Tag perangkat beserta jumlah catatan yang belum kedaluwarsa, terbanyak lebih dul
 ## WebSocket `/ws/notes/:slug[?token=<ws_token>]`
 
 Handshake ditolak `403` bila header `Origin` ada dan host-nya berbeda dari `Host` request serta tidak ada di `ALLOWED_ORIGINS`.
-Catatan berpassword wajib menyertakan `token` dari `/verify`.
+Permintaan ke `/ws/...` yang bukan upgrade WebSocket dijawab `426 Upgrade Required`.
+Catatan berpassword wajib menyertakan `token` dari `/verify`. Endpoint ini tidak mencatat catatan ke daftar perangkat
+(pencatatan dilakukan oleh endpoint REST) dan tidak membaca `X-Device-ID`.
 
 Close code: `1008` (catatan tidak tersedia atau token salah), `1009` (pesan atau field melebihi batas).
-Server menutup koneksi yang diam lebih dari 60 detik (diperbarui oleh pesan masuk atau pong).
+Server menutup koneksi yang tidak mengirim pesan apa pun selama 60 detik (tenggat baca diperbarui oleh setiap pesan masuk
+atau pong). Server tidak mengirim ping dan frontend tidak mengirim pesan keep-alive, jadi koneksi yang hanya membaca
+(mis. tautan baca yang dibiarkan terbuka) ditutup setelah 60 detik; `useCollabNote` lalu menyambung ulang otomatis dengan
+jeda 1, 2, 4, 8, lalu 15 detik, dan menerima `INIT_STATE` baru.
 
 Semua pesan teks JSON: `{"type": "...", "payload": {...}, "timestamp": "RFC3339"}`.
 
