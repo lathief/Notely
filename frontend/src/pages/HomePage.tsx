@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
+import DeviceSettingsModal from '../components/DeviceSettingsModal';
 import NoteList from '../components/NoteList';
 import ThemeToggle from '../components/ThemeToggle';
 import { useDebounced } from '../hooks/useDebounced';
 import { searchTerms } from '../lib/search';
 import { normalizeTag } from '../lib/tags';
-import { btnPrimary, inputField, pageBg } from '../lib/ui';
+import { btnGhost, btnPrimary, inputField, pageBg } from '../lib/ui';
 import type { DeviceNoteItem, TagCount } from '../types/device';
 
 const PAGE_SIZE = 20;
@@ -25,6 +26,7 @@ export default function HomePage() {
   // Query dikirim hanya bila punya istilah valid; selain itu daftar biasa
   const activeQuery = terms.length > 0 ? debouncedQuery.trim() : '';
   const typedButInvalid = query.trim() !== '' && searchTerms(query).length === 0;
+  const [deviceOpen, setDeviceOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +164,9 @@ export default function HomePage() {
             N
           </div>
           <h1 className="flex-1 text-lg font-semibold text-slate-900 dark:text-slate-100">Notely</h1>
+          <button type="button" onClick={() => setDeviceOpen(true)} className={btnGhost}>
+            Perangkat
+          </button>
           <ThemeToggle />
           <Link to="/new" className={`px-4 py-1.5 text-xs ${btnPrimary}`}>
             Catatan baru
@@ -241,6 +246,19 @@ export default function HomePage() {
           </>
         )}
       </main>
+
+      {deviceOpen && (
+        <DeviceSettingsModal
+          onClose={() => setDeviceOpen(false)}
+          onChanged={() => {
+            // ID baru = daftar, tag, dan filter lama tidak berlaku lagi
+            setActiveTag(null);
+            setQuery('');
+            void load(null, '');
+            void loadTags();
+          }}
+        />
+      )}
     </div>
   );
 }

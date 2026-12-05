@@ -44,6 +44,31 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('HomePage: kode perangkat', () => {
+  it('membuka dialog kode perangkat dari tombol Perangkat', async () => {
+    list.mockResolvedValue(page([item()]));
+    renderHome();
+    await userEvent.click(await screen.findByRole('button', { name: 'Perangkat' }));
+    expect(screen.getByRole('dialog', { name: 'Kode perangkat' })).toBeTruthy();
+  });
+
+  it('memuat ulang daftar dan tag setelah kode diganti', async () => {
+    const OTHER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    list.mockResolvedValueOnce(page([item()]));
+    renderHome();
+    await userEvent.click(await screen.findByRole('button', { name: 'Perangkat' }));
+
+    list.mockResolvedValueOnce(page([item({ note_id: 'x9', title: 'Milik perangkat lain', slug: 'S9' })]));
+    list.mockResolvedValue({ items: [], total: 1, limit: 1, offset: 0 }); // pemeriksaan kode oleh dialog
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.type(screen.getByLabelText('Kode perangkat lain'), OTHER);
+    await userEvent.click(screen.getByRole('button', { name: 'Pakai kode' }));
+
+    await waitFor(() => expect(api.listTags).toHaveBeenCalledTimes(2));
+    expect(list.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe('HomePage: pencarian', () => {
   const box = () => screen.getByLabelText('Cari catatan');
 
