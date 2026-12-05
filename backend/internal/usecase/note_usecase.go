@@ -91,20 +91,27 @@ func (u *NoteUsecase) UpdateSettings(ctx context.Context, editSlug string, newPa
 		return domain.ErrUnauthorized
 	}
 
-	var hashPtr *string
-	if newPassword != nil && *newPassword != "" {
-		hashed, err := bcrypt.GenerateFromPassword([]byte(*newPassword), bcrypt.DefaultCost)
-		if err != nil {
-			return err
+	// nil = biarkan nilai lama; password "" atau ttl <= 0 = hapus
+	hashPtr := note.PasswordHash
+	if newPassword != nil {
+		hashPtr = nil
+		if *newPassword != "" {
+			hashed, err := bcrypt.GenerateFromPassword([]byte(*newPassword), bcrypt.DefaultCost)
+			if err != nil {
+				return err
+			}
+			h := string(hashed)
+			hashPtr = &h
 		}
-		h := string(hashed)
-		hashPtr = &h
 	}
 
-	var expPtr *time.Time
-	if ttlHours != nil && *ttlHours > 0 {
-		exp := time.Now().UTC().Add(time.Duration(*ttlHours) * time.Hour)
-		expPtr = &exp
+	expPtr := note.ExpiresAt
+	if ttlHours != nil {
+		expPtr = nil
+		if *ttlHours > 0 {
+			exp := time.Now().UTC().Add(time.Duration(*ttlHours) * time.Hour)
+			expPtr = &exp
+		}
 	}
 
 	return u.repo.UpdateSettings(ctx, note.ID, hashPtr, expPtr)

@@ -20,8 +20,9 @@ const (
 	// Batas body = isi maksimum + ruang untuk escape JSON dan field lain.
 	maxBodyBytes = 2*domain.MaxContentBytes + 4096
 
-	createNotesPerMinute = 10
-	verifyPerMinute      = 10
+	defaultCreatePerMinute = 10
+	verifyPerMinute        = 10
+	apiPerMinute           = 60
 )
 
 type Options struct {
@@ -30,6 +31,8 @@ type Options struct {
 	AllowedOrigins []string
 	// ProxyHeader: header IP klien dari reverse proxy tepercaya (contoh: X-Real-IP), kosong = pakai IP koneksi.
 	ProxyHeader string
+	// CreateLimitPerMinute: batas POST /notes per IP per menit. 0 = default (10).
+	CreateLimitPerMinute int
 }
 
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
@@ -41,11 +44,11 @@ func NewApp(uc *usecase.NoteUsecase, hub *ws.Hub, opts Options) *fiber.App {
 		DisableStartupMessage: true,
 	})
 	app.Use(accessLog)
-	app.Use(cors.New())
-	app.Use("/api/v1/notes", limiter.New(limiter.Config{
-		Max:        60,
-		Expiration: time.Minute,
-	}))
+	// Frontend dilayani same-origin (nginx/Vite proxy), jadi CORS hanya aktif untuk origin yang didaftarkan.
+	if len(opts.AllowedOrigins) > 0 {
+		app.Use(cors.New(cors.Config{AllowOrigins: strings.Join(opts.AllowedOrigins, ",")}))
+	}
+	app.Use("/api/v1/notes", rateLimit(apiPerMinute, nil))
 	RegisterRoutes(app, uc, hub, opts)
 	return app
 }

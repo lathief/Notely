@@ -25,7 +25,11 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, hub *ws.Hub, opts O
 	h := &NoteHandler{uc: uc, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
-	api.Post("/", rateLimit(createNotesPerMinute, nil), h.CreateNote)
+	createLimit := opts.CreateLimitPerMinute
+	if createLimit <= 0 {
+		createLimit = defaultCreatePerMinute
+	}
+	api.Post("/", rateLimit(createLimit, nil), h.CreateNote)
 	api.Get("/:slug", h.GetNote)
 	// Batas per IP+slug agar brute-force password satu catatan tetap dibatasi
 	api.Post("/:slug/verify", rateLimit(verifyPerMinute, func(c *fiber.Ctx) string { return c.IP() + "|" + c.Params("slug") }), h.VerifyPassword)
@@ -151,10 +155,15 @@ func (h *NoteHandler) UpdateSettings(c *fiber.Ctx) error {
 	}
 
 	if err := h.uc.UpdateSettings(c.Context(), editSlug, req.Password, ttl); err != nil {
-		if errors.Is(err, domain.ErrNoteNotFound) {
+		switch {
+		case errors.Is(err, domain.ErrNoteNotFound):
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ditemukan"})
+		case errors.Is(err, domain.ErrNoteExpired):
+			return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Catatan sudah kedaluwarsa"})
+		case errors.Is(err, domain.ErrUnauthorized):
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Akses ditolak"})
 		}
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, err)
 	}
 	return c.JSON(fiber.Map{"status": "SETTINGS_UPDATED"})
 }

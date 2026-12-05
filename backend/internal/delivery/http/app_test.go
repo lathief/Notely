@@ -20,12 +20,101 @@ import (
 
 func newApp(t *testing.T) (*fiber.App, *domain.Note) {
 	t.Helper()
+	return newAppOpts(t, httpd.Options{})
+}
+
+func newAppOpts(t *testing.T, opts httpd.Options) (*fiber.App, *domain.Note) {
+	t.Helper()
 	uc := usecase.NewNoteUsecase(testutil.NewMemRepo())
 	note, err := uc.CreateNote(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httpd.NewApp(uc, ws.NewHub(uc), httpd.Options{}), note
+	return httpd.NewApp(uc, ws.NewHub(uc), opts), note
+}
+
+func isProtected(t *testing.T, app *fiber.App, slug string) bool {
+	t.Helper()
+	resp := do(t, app, "GET", "/api/v1/notes/"+slug, "")
+	var n domain.Note
+	if err := json.NewDecoder(resp.Body).Decode(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n.IsProtected
+}
+
+func TestSettingsKeepUnspecifiedFields(t *testing.T) {
+	app, note := newApp(t)
+	patch := func(slug, body string) int {
+		return do(t, app, "PATCH", "/api/v1/notes/"+slug+"/settings", body).StatusCode
+	}
+
+	if got := patch(note.EditSlug, `{"password":"rahasia","ttl_hours":24}`); got != 200 {
+		t.Fatalf("set: status %d", got)
+	}
+	// hanya ttl: password lama harus tetap
+	if got := patch(note.EditSlug, `{"ttl_hours":1}`); got != 200 || !isProtected(t, app, note.EditSlug) {
+		t.Fatalf("password hilang saat hanya mengubah ttl (status %d)", got)
+	}
+	// password "" menghapus
+	if got := patch(note.EditSlug, `{"password":""}`); got != 200 || isProtected(t, app, note.EditSlug) {
+		t.Fatalf("password seharusnya terhapus (status %d)", got)
+	}
+}
+
+func TestSettingsErrors(t *testing.T) {
+	app, note := newApp(t)
+	if got := do(t, app, "PATCH", "/api/v1/notes/"+note.ViewSlug+"/settings", `{"password":"x"}`).StatusCode; got != 403 {
+		t.Errorf("slug view: status %d, want 403", got)
+	}
+	if got := do(t, app, "PATCH", "/api/v1/notes/tidak-ada/settings", `{}`).StatusCode; got != 404 {
+		t.Errorf("slug tidak ada: status %d, want 404", got)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	req := func(app *fiber.App) *http.Response {
+		r := httptest.NewRequest("GET", "/health", nil)
+		r.Header.Set("Origin", "https://notely.example")
+		resp, err := app.Test(r, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	app, _ := newApp(t)
+	if got := req(app).Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("tanpa ALLOWED_ORIGINS, header CORS harus kosong, got %q", got)
+	}
+	app, _ = newAppOpts(t, httpd.Options{AllowedOrigins: []string{"https://notely.example"}})
+	if got := req(app).Header.Get("Access-Control-Allow-Origin"); got != "https://notely.example" {
+		t.Errorf("origin terdaftar harus diizinkan, got %q", got)
+	}
+}
+
+func TestCreateLimitIsConfigurable(t *testing.T) {
+	app, _ := newAppOpts(t, httpd.Options{CreateLimitPerMinute: 2})
+	for i := 1; i <= 2; i++ {
+		if got := do(t, app, "POST", "/api/v1/notes", "").StatusCode; got != 201 {
+			t.Fatalf("request %d: status %d", i, got)
+		}
+	}
+	if got := do(t, app, "POST", "/api/v1/notes", "").StatusCode; got != 429 {
+		t.Fatalf("status %d, want 429", got)
+	}
+}
+
+func TestGeneralRateLimitReturnsJSON(t *testing.T) {
+	app, _ := newApp(t)
+	var resp *http.Response
+	for i := 0; i < 61; i++ {
+		resp = do(t, app, "GET", "/api/v1/notes/tidak-ada", "")
+	}
+	var body struct{ Error string }
+	if resp.StatusCode != 429 || json.NewDecoder(resp.Body).Decode(&body) != nil || body.Error == "" {
+		t.Fatalf("status %d error %q, want 429 dengan body JSON", resp.StatusCode, body.Error)
+	}
 }
 
 func do(t *testing.T, app *fiber.App, method, path, body string) *http.Response {
