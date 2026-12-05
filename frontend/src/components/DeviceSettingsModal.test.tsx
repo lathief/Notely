@@ -52,6 +52,31 @@ describe('DeviceSettingsModal: ekspor', () => {
     expect(code.textContent).not.toContain(OWN);
   });
 
+  it('QR hanya tampil bersama kode (sama sensitifnya), dan hilang saat disembunyikan', async () => {
+    setup();
+    expect(screen.queryByRole('img', { name: 'Kode QR dari kode perangkat' })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Tampilkan' }));
+    expect(screen.getByRole('img', { name: 'Kode QR dari kode perangkat' })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sembunyikan' }));
+    expect(screen.queryByRole('img', { name: 'Kode QR dari kode perangkat' })).toBeNull();
+  });
+
+  it('QR berubah mengikuti kode setelah kode diganti dan disembunyikan lagi', async () => {
+    list.mockResolvedValue({ items: [], total: 2, limit: 1, offset: 0 });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Tampilkan' }));
+    const before = document.querySelector('svg path')?.getAttribute('d');
+
+    await importWith(OTHER);
+    await screen.findByRole('status');
+    // setelah impor, kode kembali disamarkan; tampilkan lagi dan bandingkan QR-nya
+    await userEvent.click(screen.getByRole('button', { name: 'Tampilkan' }));
+    expect(document.querySelector('svg path')?.getAttribute('d')).not.toBe(before);
+  });
+
   it('menyalin kode lengkap ke clipboard', async () => {
     setup();
     await userEvent.click(screen.getByRole('button', { name: 'Salin' }));

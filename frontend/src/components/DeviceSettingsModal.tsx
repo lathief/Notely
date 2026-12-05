@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { getDeviceId, isValidDeviceId, normalizeDeviceId, setDeviceId } from '../lib/deviceId';
 import { btnGhost, btnPrimary, inputField } from '../lib/ui';
+import QrCode from './QrCode';
 
 interface Props {
   onClose: () => void;
@@ -117,6 +118,15 @@ export default function DeviceSettingsModal({ onClose, onChanged }: Props) {
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Simpan kode ini untuk membuka daftar yang sama di browser atau perangkat lain.
           </p>
+          {revealed && (
+            <div className="mt-3 flex items-start gap-3">
+              <QrCode value={current} label="Kode QR dari kode perangkat" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pindai dengan kamera ponsel, salin teks yang muncul, lalu tempel di kolom "Pakai kode" pada perangkat
+                tujuan. QR ini sama sensitifnya dengan kodenya: jangan ditampilkan di depan orang lain.
+              </p>
+            </div>
+          )}
         </section>
 
         <form onSubmit={importCode} aria-label="Pakai kode dari perangkat lain" className="border-t border-slate-100 pt-4 dark:border-slate-800">
