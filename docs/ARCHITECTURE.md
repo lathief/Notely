@@ -18,7 +18,7 @@ flowchart LR
   R --> DB[(MySQL)]
 ```
 
-- `delivery/http/app.go` merakit aplikasi (`NewApp`): batas body, `ProxyHeader`, log akses, CORS, rate limit.
+- `delivery/http/app.go` merakit aplikasi (`NewApp`): batas body, `ProxyHeader`, log akses, CORS (hanya untuk `ALLOWED_ORIGINS`), rate limit.
 - Validasi ukuran ada di `domain.ValidateNoteInput`, dipakai oleh `usecase.SaveContent` dan oleh reader WebSocket.
 - Handler WebSocket menunggu goroutine penulis selesai sebelum return, karena Fiber mengembalikan `Conn` ke pool saat handler return.
 - Log: JSON ke stdout (`log/slog`). Log akses memakai path tanpa query string agar token WS tidak tercatat.

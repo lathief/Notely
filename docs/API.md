@@ -11,8 +11,8 @@ Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`
 | Isi | 1 MiB (1.048.576 byte) | HTTP `413`, WS ditutup 1009 |
 | Body request | 2 MiB + 4 KiB | `413` dari server sebelum handler jalan |
 | Pesan WebSocket | 2 MiB + 4 KiB | Koneksi ditutup (1009) |
-| Semua `/api/v1/notes/*` | 60 permintaan/menit per IP | `429` (body teks bawaan Fiber) |
-| `POST /notes` | 10 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
+| Semua `/api/v1/notes/*` | 60 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
+| `POST /notes` | 10 permintaan/menit per IP (env `CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
 | `POST /notes/:slug/verify` | 10 permintaan/menit per IP dan slug | `429` JSON + `Retry-After: 60` |
 
 IP klien diambil dari header `PROXY_HEADER` bila di-set (di Docker Compose: `X-Real-IP` dari nginx).
@@ -41,8 +41,16 @@ Body: `{"title": "", "content": "", "version": 1}`. Judul kosong menjadi `Untitl
 
 ### `PATCH /api/v1/notes/:edit_slug/settings`
 Body: `{"password": "<atau kosong untuk hapus>", "ttl_hours": 24}`. `expires_in_hours` diterima sebagai alias `ttl_hours`.
-Field yang tidak dikirim diperlakukan sebagai "hapus": password dihapus bila `password` tidak ada, dan kedaluwarsa dihapus bila TTL tidak ada.
-- `200`: `{"status": "SETTINGS_UPDATED"}`. `404`: tidak ada. `400`: error lain.
+Field yang tidak dikirim dibiarkan seperti semula. `password: ""` menghapus password, dan `ttl_hours` ≤ 0 menghapus kedaluwarsa.
+- `200`: `{"status": "SETTINGS_UPDATED"}`.
+- `400`: body tidak valid. `403`: bukan `edit_slug`. `404`: tidak ada. `410`: kedaluwarsa.
+
+Sebelum perubahan ini, field yang tidak dikirim menghapus nilai lamanya (mengirim hanya `ttl_hours` menghapus password).
+
+## CORS
+
+Frontend dilayani same-origin lewat nginx atau proxy Vite, sehingga tidak ada header CORS secara default.
+Isi `ALLOWED_ORIGINS` untuk mengizinkan frontend di origin lain memanggil API (juga berlaku untuk WebSocket).
 
 ### `GET /health`
 `200` `{"status": "ok"}`.
