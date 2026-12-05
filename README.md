@@ -12,7 +12,10 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 - Password opsional dan masa kedaluwarsa (1 jam - 30 hari), pembersihan otomatis tiap 15 menit
 - Debounce 2 detik untuk flush ke MySQL + optimistic versioning di level database
 - Frontend responsif (mobile & desktop) dengan Tailwind CSS
-- Editor dengan pratinjau: Markdown (heading, list, tabel, kode, tautan), JSON (pretty-print), CSV/TSV (tabel), dan teks/kode (nomor baris). Format dideteksi dari ekstensi judul atau isi catatan
+- Editor dengan pratinjau: Markdown (heading, list, daftar centang, tabel, kode, tautan), JSON (pretty-print), CSV/TSV (tabel), dan teks/kode (nomor baris). Format dideteksi dari ekstensi judul atau isi catatan
+- Editor CodeMirror 6 dengan syntax highlight (Markdown, JSON, JS/TS, Python, Go, Rust, Java, SQL, CSS, HTML, XML, YAML, shell, TOML, INI), nomor baris, undo/redo, dan baris otomatis terlipat
+- Toolbar format Markdown (tebal, miring, kode, tautan, judul, daftar, daftar centang, kutipan, blok kode) dengan pintasan `Ctrl/⌘+B`, `I`, `E`, `K`. Tombol Buka file dan Unduh ada di toolbar
+- Tema terang, gelap, atau ikut sistem (tombol "Tema" di semua halaman, pilihan disimpan di browser, tanpa kedipan saat dimuat)
 - Impor file teks lokal (`.md`, `.txt`, `.json`, `.csv`, `.yml`, kode, dst.) ke catatan dan unduh isi catatan sebagai file
 - Batas ukuran (judul 255 karakter, isi 1 MiB), rate limit pembuatan catatan dan verifikasi password, pengecekan Origin WebSocket, dan log JSON terstruktur
 - Migrasi skema otomatis saat backend start (golang-migrate); CI GitHub Actions menjalankan format, vet, test, dan build
@@ -47,7 +50,9 @@ backend/
   migrations/                  # skema MySQL (*.up.sql / *.down.sql, di-embed ke binary)
 frontend/
   src/hooks/useCollabNote.ts   # koneksi WS, debounce, reconnect
-  src/components/              # Editor, ShareModal, PasswordGate
+  src/hooks/useTheme.ts        # store tema (sistem/terang/gelap)
+  src/components/              # Editor, CodeEditor, EditorToolbar, ThemeToggle, ShareModal, PasswordGate
+  src/lib/                     # deteksi format, perintah Markdown, bahasa editor, batas ukuran, tema
   src/pages/                   # Home, Editor, Viewer, 404
 docs/                          # kontrak API, skema database, arsitektur, progres roadmap
 .github/workflows/ci.yml       # CI
@@ -117,6 +122,10 @@ npm test
 ```
 
 `go test -race` butuh CGO dan compiler C (gcc). Di Windows pasang MinGW-w64/MSYS2.
+
+Test frontend memakai Vitest. Test komponen dan hook memakai jsdom + Testing Library lewat komentar
+`// @vitest-environment jsdom` di baris pertama file test; test logika murni berjalan di Node. `src/test/setup.ts`
+menyediakan stub ukuran teks yang dibutuhkan CodeMirror di jsdom.
 
 ## Migrasi database
 

@@ -6,7 +6,7 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 | Phase | Branch | Task | Status |
 | --- | --- | --- | --- |
 | 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, PR #1 di-merge (CI hijau). Tindak lanjut: `fix/phase-0-followup` |
-| 1 Editor dan tema | `feat/phase-1-editor-theme` | 4 Tema gelap, 5 CodeMirror 6, 6 Toolbar | Belum |
+| 1 Editor dan tema | `feat/phase-1-editor-theme` | 4 Tema gelap, 5 CodeMirror 6, 6 Toolbar | Selesai, menunggu review PR |
 | 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID | Belum |
 | 3 CRDT | `feat/phase-3-crdt-yjs` | 12 Relay Yjs, 13 Binding frontend, 14 Awareness, 15 Kompaksi | Belum |
 | 4 Riwayat versi | `feat/phase-4-version-history` | 16 Snapshot dan API, 17 UI dan restore | Belum |
@@ -42,6 +42,36 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 - Sudah ditangani di tindak lanjut di bawah: pesan `413`/`429` di frontend, batas ukuran di klien, semantik `PATCH settings`, CORS, dan batas pembuatan yang bisa diatur.
 - Dialog Bagikan selalu mengirim `ttl_hours` (default "Tidak kedaluwarsa") karena UI belum menerima `expires_at`. Menyimpan password di sana tetap mereset kedaluwarsa. Perlu diperbaiki bersama pekerjaan UI berikutnya.
 - Penjelasan batasan Device ID (bukan autentikasi) ditambahkan di Phase 2 saat fiturnya ada.
+
+## Phase 1: Editor dan tampilan (`feat/phase-1-editor-theme`)
+
+Tidak ada perubahan backend, API, skema database, atau environment variable.
+
+### Task 4: Tema gelap
+- Preferensi Sistem, Terang, Gelap lewat satu tombol "Tema" yang berputar. Tombol ada di toolbar editor dan sebagai tombol mengambang di Home, 404, dan gerbang password.
+- Semua halaman dan pratinjau (Markdown, JSON, CSV, kode, dialog Bagikan) punya varian `dark:`. Kelas yang berulang dipusatkan di `lib/ui.ts`.
+- Testing Library, jsdom, dan user-event ditambahkan. Test untuk hook dan komponen yang sebelumnya tertunda dari Phase 0 (`useCollabNote` batas ukuran dan close code 1009, banner `Editor`) ikut ditambahkan.
+
+### Task 5: CodeMirror 6
+- Textarea diganti `CodeEditor`: syntax highlight untuk Markdown, JSON, JS/TS, Python, Go, Rust, Java, SQL, CSS, HTML, XML, YAML, shell, TOML, INI (dimuat lazy), nomor baris, undo/redo, dan pembungkus baris. Protokol WebSocket lama tidak berubah.
+- Keputusan desain: sinkronisasi dari luar memakai diff minimal dan tidak masuk riwayat undo. Ini juga persiapan untuk Yjs di Phase 3, yang akan memakai undo manager sendiri.
+- Batas 1 MiB dijaga langsung di editor (pengetikan dan tempel ditolak, banner tampil).
+
+### Task 6: Toolbar
+- Tebal, miring, kode inline, tautan, judul 1 sampai 3, daftar poin, bernomor, centang, kutipan, blok kode, undo, redo. Tombol Buka file dan Unduh dipindah ke toolbar. Mode hanya-baca hanya menampilkan Unduh.
+- Perintah Markdown berupa fungsi murni dan diuji: toggle (pasang lalu lepas), banyak seleksi, penomoran, indentasi daftar, dan miring di dalam tebal.
+- Pratinjau Markdown kini menampilkan daftar centang sebagai kotak centang nonaktif.
+- Penyimpangan dari rencana: alat Markdown tampil juga untuk catatan teks polos, bukan hanya Markdown, supaya terlihat pada catatan baru sebelum isinya terdeteksi sebagai Markdown.
+
+### Hasil verifikasi
+- `npm run typecheck`, `npm test` (13 file, 77 test), dan `npm run build` lolos. Backend tidak berubah (test Phase 0 tetap hijau).
+- Dicek di Chrome headless terhadap stack Docker asli: editor terang dan gelap, viewer terang dan gelap, WebSocket tersambung. Satu cacat ditemukan dan diperbaiki: latar editor gelap awalnya abu-abu bawaan oneDark.
+
+### Catatan untuk phase berikutnya
+- Bundle utama 517 kB (169 kB gzip) karena CodeMirror, di atas ambang peringatan Vite 500 kB. Bahasa sudah dipisah. Pemisahan lebih lanjut ditunda.
+- Interaksi nyata di browser (mengetik, klik toolbar, pintasan, tempel besar) belum diuji otomatis. Baru ada test jsdom dan screenshot visual. Test E2E dijadwalkan di Task 15 dan 21.
+- Pada boot pertama dengan volume kosong, backend sempat restart beberapa kali karena healthcheck MySQL lulus saat server inisialisasi sementara masih jalan. Pulih sendiri berkat `restart: unless-stopped`, tapi sebaiknya backend mencoba ulang koneksi.
+- Dialog Bagikan masih mereset kedaluwarsa (lihat catatan Phase 0).
 
 ## Phase 0: tindak lanjut (`fix/phase-0-followup`)
 
