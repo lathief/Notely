@@ -17,6 +17,7 @@ export default function EditorPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [isProtected, setIsProtected] = useState(false);
   const [wsToken, setWsToken] = useState<string | undefined>(undefined);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -92,9 +93,15 @@ export default function EditorPage() {
         onContentChange={collab.updateContent}
         onReplaceAll={collab.updateAll}
         onOpenShare={() => setShareOpen(true)}
+        notice={collab.limitError ?? createError}
         onCreateNew={async () => {
-          const created = await api.createNote();
-          navigate(`/e/${created.edit_slug ?? created.view_slug}`);
+          try {
+            setCreateError(null);
+            const created = await api.createNote();
+            navigate(`/e/${created.edit_slug ?? created.view_slug}`);
+          } catch (err) {
+            setCreateError(err instanceof Error ? err.message : 'Gagal membuat catatan');
+          }
         }}
       />
       {shareOpen && note.edit_slug && (

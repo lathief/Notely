@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AccessMode } from '../types/note';
 import type { SyncStatus } from '../hooks/useCollabNote';
 import { detectFormat, downloadFileName, IMPORT_ACCEPT } from '../lib/noteFormat';
+import { checkLimits, MAX_TITLE_CHARS } from '../lib/limits';
 import PreviewPane from './PreviewPane';
 
 interface Props {
@@ -16,6 +17,8 @@ interface Props {
   onReplaceAll: (title: string, content: string) => void;
   onOpenShare: () => void;
   onCreateNew: () => void;
+  /** Pesan error dari halaman (mis. batas ukuran terlampaui atau gagal membuat catatan). */
+  notice?: string | null;
 }
 
 const SYNC_LABEL: Record<SyncStatus, string> = {
@@ -46,8 +49,10 @@ export default function Editor({
   onReplaceAll,
   onOpenShare,
   onCreateNew,
+  notice,
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('edit');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -67,6 +72,12 @@ export default function Editor({
     autoPreviewed.current = true;
     if (format.id !== 'text') setView('preview');
   }, [readonly, content, format.id]);
+
+  useEffect(() => {
+    if (!importError) return;
+    const timer = window.setTimeout(() => setImportError(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [importError]);
 
   const replaceRange = (start: number, end: number, replacement: string) => {
     const next = `${content.slice(0, start)}${replacement}${content.slice(end)}`;
@@ -111,14 +122,26 @@ export default function Editor({
 
   const importFile = async (file: File | undefined) => {
     if (!file || readonly) return;
-    if (content.trim() !== '' && !window.confirm('Ganti isi catatan dengan isi file ini?')) {
+    const reset = () => {
       if (fileRef.current) fileRef.current.value = '';
+    };
+    const text = (await file.text()).replace(/\r\n?/g, '\n');
+    const name = [...file.name].slice(0, MAX_TITLE_CHARS).join('');
+    // Cek batas sebelum menanyakan konfirmasi, supaya pengguna tidak setuju mengganti isi lalu ditolak.
+    const limitError = checkLimits(name, text);
+    if (limitError) {
+      setImportError(`File tidak dapat dibuka. ${limitError}`);
+      reset();
       return;
     }
-    const text = await file.text();
-    onReplaceAll(file.name, text.replace(/\r\n?/g, '\n'));
+    setImportError(null);
+    if (content.trim() !== '' && !window.confirm('Ganti isi catatan dengan isi file ini?')) {
+      reset();
+      return;
+    }
+    onReplaceAll(name, text);
     setView('edit');
-    if (fileRef.current) fileRef.current.value = '';
+    reset();
   };
 
   const downloadContent = () => {
@@ -232,6 +255,12 @@ export default function Editor({
           </div>
         </div>
       </header>
+
+      {(notice ?? importError) && (
+        <div role="alert" className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 md:px-8">
+          {notice ?? importError}
+        </div>
+      )}
 
       {!readonly && view === 'edit' && (
         <div className="flex gap-2 border-b border-slate-100 px-4 py-2 text-xs md:px-8">
