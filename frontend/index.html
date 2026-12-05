@@ -5,6 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Notely</title>
     <meta name="description" content="Notely: notepad kolaboratif real-time tanpa registrasi." />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Terapkan tema sebelum render pertama agar tidak berkedip. Logika sama dengan src/hooks/useTheme.ts -->
+    <script>
+      (function () {
+        try {
+          var p = localStorage.getItem('notely-theme');
+          var dark = p === 'dark' || (p !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

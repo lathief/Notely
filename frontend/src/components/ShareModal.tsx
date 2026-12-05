@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client';
+import { btnPrimary, inputField } from '../lib/ui';
 
 interface Props {
   editSlug: string;
@@ -18,6 +19,13 @@ const TTL_OPTIONS = [
   { label: '7 hari', value: 168 },
   { label: '30 hari', value: 720 },
 ];
+
+const tabClass = (active: boolean) =>
+  `flex-1 rounded-md py-1.5 font-medium ${
+    active
+      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
+      : 'text-slate-600 dark:text-slate-400'
+  }`;
 
 export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, onSettingsSaved }: Props) {
   const [tab, setTab] = useState<Tab>('edit');
@@ -71,7 +79,7 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
       role="presentation"
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -79,47 +87,46 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
       >
         <div className="mb-4 flex items-start justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Bagikan catatan</h2>
-            <p className="text-xs text-slate-500">Siapa pun dengan tautan bisa membuka catatan ini.</p>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Bagikan catatan</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Siapa pun dengan tautan bisa membuka catatan ini.</p>
           </div>
-          <button onClick={onClose} aria-label="Tutup" className="rounded p-1 text-slate-400 hover:bg-slate-100">
+          <button
+            onClick={onClose}
+            aria-label="Tutup"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
             ×
           </button>
         </div>
 
-        <div className="mb-3 flex rounded-lg bg-slate-100 p-1 text-sm">
-          <button
-            onClick={() => setTab('edit')}
-            className={`flex-1 rounded-md py-1.5 font-medium ${tab === 'edit' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'}`}
-          >
+        <div className="mb-3 flex rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800">
+          <button onClick={() => setTab('edit')} className={tabClass(tab === 'edit')}>
             Bisa edit
           </button>
-          <button
-            onClick={() => setTab('view')}
-            className={`flex-1 rounded-md py-1.5 font-medium ${tab === 'view' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'}`}
-          >
+          <button onClick={() => setTab('view')} className={tabClass(tab === 'view')}>
             Hanya baca
           </button>
         </div>
 
-        <div className="mb-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
-          <input readOnly value={url} className="min-w-0 flex-1 bg-transparent px-1 font-mono text-xs text-slate-600" />
-          <button
-            onClick={copy}
-            className="shrink-0 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-          >
+        <div className="mb-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800">
+          <input
+            readOnly
+            value={url}
+            className="min-w-0 flex-1 bg-transparent px-1 font-mono text-xs text-slate-600 dark:text-slate-300"
+          />
+          <button onClick={copy} className={`shrink-0 px-3 py-1.5 text-xs ${btnPrimary}`}>
             {copied ? 'Disalin' : 'Salin'}
           </button>
         </div>
 
-        <div className="space-y-4 border-t border-slate-100 pt-4 text-sm">
+        <div className="space-y-4 border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
           <label className="flex items-center justify-between">
-            <span className="font-medium text-slate-700">Lindungi dengan password</span>
+            <span className="font-medium text-slate-700 dark:text-slate-300">Lindungi dengan password</span>
             <input
               type="checkbox"
               checked={passwordEnabled}
               onChange={(e) => setPasswordEnabled(e.target.checked)}
-              className="h-4 w-4 accent-slate-900"
+              className="h-4 w-4 accent-slate-900 dark:accent-slate-300"
             />
           </label>
           {passwordEnabled && (
@@ -128,16 +135,16 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isProtected ? 'Password baru (kosongkan untuk tetap)' : 'Password'}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-slate-400 focus:outline-none"
+              className={`w-full px-3 py-2 text-sm ${inputField}`}
             />
           )}
 
           <label className="flex items-center justify-between gap-3">
-            <span className="font-medium text-slate-700">Kedaluwarsa</span>
+            <span className="font-medium text-slate-700 dark:text-slate-300">Kedaluwarsa</span>
             <select
               value={ttlHours}
               onChange={(e) => setTtlHours(Number(e.target.value))}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm"
+              className={`px-2 py-1.5 text-sm ${inputField}`}
             >
               {TTL_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -148,7 +155,7 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
           </label>
 
           <div className="flex items-center justify-between">
-            {feedback && <p className="text-xs text-slate-500">{feedback}</p>}
+            {feedback && <p className="text-xs text-slate-500 dark:text-slate-400">{feedback}</p>}
             <button
               onClick={save}
               disabled={saving}

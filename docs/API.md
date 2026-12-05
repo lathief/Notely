@@ -1,4 +1,4 @@
-# Kontrak API (Phase 0)
+# Kontrak API (berlaku sampai Phase 1, tidak berubah sejak Phase 0)
 
 Basis: `/api/v1`. Semua body dan response berformat JSON. Error berbentuk `{"error": "<pesan>"}`.
 Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`; detailnya hanya ada di log.

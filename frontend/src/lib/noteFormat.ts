@@ -36,6 +36,9 @@ const EXTENSION_FORMATS: Record<string, { id: NoteFormatId; language: string }> 
   conf: { id: 'code', language: 'config' },
 };
 
+/** Semua nilai `language` yang bisa dihasilkan dari ekstensi judul. */
+export const EXTENSION_LANGUAGES = [...new Set(Object.values(EXTENSION_FORMATS).map((f) => f.language))];
+
 const LABEL: Record<NoteFormatId, string> = {
   markdown: 'Markdown',
   json: 'JSON',

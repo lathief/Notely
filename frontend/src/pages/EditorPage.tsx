@@ -61,7 +61,7 @@ export default function EditorPage() {
 
   if (!note) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500">
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
         Memuat catatan...
       </div>
     );
