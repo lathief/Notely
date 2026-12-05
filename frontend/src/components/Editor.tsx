@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccessMode } from '../types/note';
 import type { SyncStatus } from '../hooks/useCollabNote';
-import { detectFormat, downloadFileName, IMPORT_ACCEPT } from '../lib/noteFormat';
 import { checkLimits, MAX_TITLE_CHARS } from '../lib/limits';
+import { detectFormat, downloadFileName, IMPORT_ACCEPT } from '../lib/noteFormat';
+import { btnGhost, btnPrimary } from '../lib/ui';
 import PreviewPane from './PreviewPane';
+import ThemeToggle from './ThemeToggle';
 
 interface Props {
   title: string;
@@ -34,6 +36,10 @@ const SYNC_COLOR: Record<SyncStatus, string> = {
   SAVED: 'bg-emerald-500',
   OFFLINE: 'bg-rose-500',
 };
+
+const MD_BUTTON =
+  'rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 ' +
+  'dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800';
 
 type ViewMode = 'edit' | 'preview';
 
@@ -66,18 +72,18 @@ export default function Editor({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
+  useEffect(() => {
+    if (!importError) return;
+    const timer = window.setTimeout(() => setImportError(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [importError]);
+
   // Halaman hanya-baca membuka pratinjau lebih dulu bila isinya berformat (md/json/csv/kode).
   useEffect(() => {
     if (autoPreviewed.current || !readonly || content.trim() === '') return;
     autoPreviewed.current = true;
     if (format.id !== 'text') setView('preview');
   }, [readonly, content, format.id]);
-
-  useEffect(() => {
-    if (!importError) return;
-    const timer = window.setTimeout(() => setImportError(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [importError]);
 
   const replaceRange = (start: number, end: number, replacement: string) => {
     const next = `${content.slice(0, start)}${replacement}${content.slice(end)}`;
@@ -162,8 +168,8 @@ export default function Editor({
       aria-pressed={view === mode}
       className={
         view === mode
-          ? 'rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white'
-          : 'rounded-md px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100'
+          ? 'rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white dark:bg-slate-200 dark:text-slate-900'
+          : 'rounded-md px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
       }
     >
       {label}
@@ -171,10 +177,10 @@ export default function Editor({
   );
 
   return (
-    <div className="flex h-screen flex-col bg-white">
-      <header className="shrink-0 border-b border-slate-200 bg-white">
+    <div className="flex h-screen flex-col bg-white dark:bg-slate-900">
+      <header className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-3 px-4 py-3 md:px-8">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-mono text-sm font-bold text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-mono text-sm font-bold text-white dark:bg-slate-200 dark:text-slate-900">
             N
           </div>
           <input
@@ -182,31 +188,30 @@ export default function Editor({
             onChange={(e) => onTitleChange(e.target.value)}
             readOnly={readonly}
             placeholder="Untitled Note"
-            className="min-w-0 flex-1 truncate border-none bg-transparent text-lg font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="min-w-0 flex-1 truncate border-none bg-transparent text-lg font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           {readonly && (
-            <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700">Hanya baca</span>
+            <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+              Hanya baca
+            </span>
           )}
           {!readonly && (
-            <button
-              onClick={onOpenShare}
-              className="shrink-0 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-            >
+            <button onClick={onOpenShare} className={`shrink-0 px-4 py-1.5 text-xs ${btnPrimary}`}>
               Bagikan
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2 md:px-8">
-          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 p-0.5">
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2 dark:border-slate-800 md:px-8">
+          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
             {viewButton('edit', 'Tulis')}
             {viewButton('preview', 'Pratinjau')}
           </div>
-          <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+          <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
             {format.label}
           </span>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'}`} />
             <span>{connected ? `${activeUsers} aktif` : 'terputus'}</span>
             {!readonly && (
               <>
@@ -226,84 +231,58 @@ export default function Editor({
                   className="hidden"
                   onChange={(e) => void importFile(e.target.files?.[0])}
                 />
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                >
+                <button onClick={() => fileRef.current?.click()} className={btnGhost}>
                   Buka file
                 </button>
               </>
             )}
-            <button
-              onClick={downloadContent}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
+            <button onClick={downloadContent} className={btnGhost}>
               Unduh
             </button>
-            <button
-              onClick={onCreateNew}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
+            <button onClick={onCreateNew} className={btnGhost}>
               Buat catatan
             </button>
-            <button
-              onClick={copyContent}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
+            <button onClick={copyContent} className={btnGhost}>
               {copied ? 'Disalin' : 'Salin'}
             </button>
+            <ThemeToggle />
           </div>
         </div>
       </header>
 
       {(notice ?? importError) && (
-        <div role="alert" className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 md:px-8">
+        <div
+          role="alert"
+          className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300 md:px-8"
+        >
           {notice ?? importError}
         </div>
       )}
 
       {!readonly && view === 'edit' && (
-        <div className="flex gap-2 border-b border-slate-100 px-4 py-2 text-xs md:px-8">
-          <button
-            onClick={() => wrapSelection('**', '**')}
-            className="rounded border border-slate-200 px-2 py-1 font-bold text-slate-600 hover:bg-slate-50"
-          >
+        <div className="flex gap-2 border-b border-slate-100 px-4 py-2 text-xs dark:border-slate-800 md:px-8">
+          <button onClick={() => wrapSelection('**', '**')} className={`${MD_BUTTON} font-bold`}>
             B
           </button>
-          <button
-            onClick={() => wrapSelection('*', '*')}
-            className="rounded border border-slate-200 px-2 py-1 italic text-slate-600 hover:bg-slate-50"
-          >
+          <button onClick={() => wrapSelection('*', '*')} className={`${MD_BUTTON} italic`}>
             I
           </button>
-          <button
-            onClick={() => wrapSelection('`', '`')}
-            className="rounded border border-slate-200 px-2 py-1 font-mono text-slate-600 hover:bg-slate-50"
-          >
+          <button onClick={() => wrapSelection('`', '`')} className={`${MD_BUTTON} font-mono`}>
             {'<>'}
           </button>
-          <button
-            onClick={() => insertLine('- ')}
-            className="rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50"
-          >
+          <button onClick={() => insertLine('- ')} className={MD_BUTTON}>
             List
           </button>
-          <button
-            onClick={() => insertLine('## ')}
-            className="rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50"
-          >
+          <button onClick={() => insertLine('## ')} className={MD_BUTTON}>
             H2
           </button>
-          <button
-            onClick={() => insertLine('```\n')}
-            className="rounded border border-slate-200 px-2 py-1 font-mono text-slate-600 hover:bg-slate-50"
-          >
+          <button onClick={() => insertLine('```\n')} className={`${MD_BUTTON} font-mono`}>
             Kode
           </button>
         </div>
       )}
 
-      <main className={`relative min-h-0 flex-1 ${view === 'preview' ? 'overflow-y-auto bg-white' : ''}`}>
+      <main className={`relative min-h-0 flex-1 ${view === 'preview' ? 'overflow-y-auto bg-white dark:bg-slate-900' : ''}`}>
         {view === 'preview' ? (
           <PreviewPane content={content} format={format} />
         ) : (
@@ -316,12 +295,12 @@ export default function Editor({
               spellCheck={false}
               aria-label={readonly ? 'Isi catatan (hanya baca)' : 'Isi catatan'}
               placeholder=" "
-              className="peer h-full w-full resize-none bg-white p-6 font-mono text-base leading-relaxed text-slate-800 focus:outline-none md:p-10"
+              className="peer h-full w-full resize-none bg-white p-6 font-mono text-base leading-relaxed text-slate-800 focus:outline-none dark:bg-slate-900 dark:text-slate-200 md:p-10"
             />
             {content === '' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-6 top-6 hidden font-mono text-base leading-relaxed text-slate-500 peer-placeholder-shown:block md:left-10 md:top-10"
+                className="pointer-events-none absolute left-6 top-6 hidden font-mono text-base leading-relaxed text-slate-500 dark:text-slate-400 peer-placeholder-shown:block md:left-10 md:top-10"
               >
                 {readonly ? 'Catatan ini kosong.' : 'Mulai menulis...'}
               </div>

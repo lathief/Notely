@@ -30,14 +30,14 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 
     if (token.startsWith('`')) {
       nodes.push(
-        <code key={key} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.9em] text-slate-800">
+        <code key={key} className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[0.9em] text-slate-800 dark:text-slate-200">
           {token.slice(1, -1)}
         </code>,
       );
     } else if (token.startsWith('**') || token.startsWith('__')) {
-      nodes.push(<strong key={key} className="font-semibold text-slate-900">{renderInline(token.slice(2, -2), key)}</strong>);
+      nodes.push(<strong key={key} className="font-semibold text-slate-900 dark:text-slate-100">{renderInline(token.slice(2, -2), key)}</strong>);
     } else if (token.startsWith('~~')) {
-      nodes.push(<del key={key} className="text-slate-500">{renderInline(token.slice(2, -2), key)}</del>);
+      nodes.push(<del key={key} className="text-slate-500 dark:text-slate-400">{renderInline(token.slice(2, -2), key)}</del>);
     } else if (token.startsWith('[')) {
       const label = match[8] ?? '';
       const href = match[9] ?? '';
@@ -48,7 +48,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             href={href}
             target="_blank"
             rel="noreferrer noopener"
-            className="text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900"
+            className="text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900 dark:text-blue-400 dark:decoration-blue-700 dark:hover:text-blue-300"
           >
             {label}
           </a>
@@ -97,7 +97,7 @@ export function renderMarkdown(source: string): ReactNode[] {
     const text = buffer.join('\n');
     const parts = text.split('\n');
     blocks.push(
-      <p key={`p${blocks.length}`} className="my-3 leading-7 text-slate-700">
+      <p key={`p${blocks.length}`} className="my-3 leading-7 text-slate-700 dark:text-slate-300">
         {parts.map((part, idx) => (
           <span key={idx}>
             {renderInline(part, `p${blocks.length}-${idx}`)}
@@ -126,7 +126,7 @@ export function renderMarkdown(source: string): ReactNode[] {
       }
       i += 1;
       blocks.push(
-        <div key={`c${blocks.length}`} className="my-4 overflow-hidden rounded-lg border border-slate-200 bg-slate-900">
+        <div key={`c${blocks.length}`} className="my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-900 dark:bg-slate-950">
           {fence[1] ? (
             <div className="border-b border-slate-700 px-4 py-1.5 font-mono text-[11px] uppercase tracking-wide text-slate-400">
               {fence[1]}
@@ -147,10 +147,10 @@ export function renderMarkdown(source: string): ReactNode[] {
       const key = `h${blocks.length}`;
       const size =
         level === 1
-          ? 'mt-6 mb-3 text-2xl font-bold text-slate-900'
+          ? 'mt-6 mb-3 text-2xl font-bold text-slate-900 dark:text-slate-100'
           : level === 2
-            ? 'mt-6 mb-2 text-xl font-semibold text-slate-900'
-            : 'mt-5 mb-2 text-base font-semibold text-slate-900';
+            ? 'mt-6 mb-2 text-xl font-semibold text-slate-900 dark:text-slate-100'
+            : 'mt-5 mb-2 text-base font-semibold text-slate-900 dark:text-slate-100';
       blocks.push(
         level === 1 ? (
           <h1 key={key} className={size}>{renderInline(text, key)}</h1>
@@ -171,7 +171,7 @@ export function renderMarkdown(source: string): ReactNode[] {
     }
 
     if (HR.test(line)) {
-      blocks.push(<hr key={`r${blocks.length}`} className="my-6 border-slate-200" />);
+      blocks.push(<hr key={`r${blocks.length}`} className="my-6 border-slate-200 dark:border-slate-700" />);
       i += 1;
       continue;
     }
@@ -183,7 +183,7 @@ export function renderMarkdown(source: string): ReactNode[] {
         i += 1;
       }
       blocks.push(
-        <blockquote key={`q${blocks.length}`} className="my-4 border-l-4 border-slate-300 bg-slate-50 py-1 pl-4 text-slate-600">
+        <blockquote key={`q${blocks.length}`} className="my-4 border-l-4 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/50 py-1 pl-4 text-slate-600 dark:text-slate-400">
           {renderMarkdown(quoted.join('\n'))}
         </blockquote>,
       );
@@ -202,17 +202,17 @@ export function renderMarkdown(source: string): ReactNode[] {
         <div key={`t${blocks.length}`} className="my-4 overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-300">
+              <tr className="border-b border-slate-300 dark:border-slate-600">
                 {header.map((cell, idx) => (
-                  <th key={idx} className="px-3 py-2 font-semibold text-slate-900">{renderInline(cell, `th${idx}`)}</th>
+                  <th key={idx} className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">{renderInline(cell, `th${idx}`)}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIdx) => (
-                <tr key={rowIdx} className="border-b border-slate-100">
+                <tr key={rowIdx} className="border-b border-slate-100 dark:border-slate-800">
                   {header.map((_, cellIdx) => (
-                    <td key={cellIdx} className="px-3 py-2 align-top text-slate-700">
+                    <td key={cellIdx} className="px-3 py-2 align-top text-slate-700 dark:text-slate-300">
                       {renderInline(row[cellIdx] ?? '', `td${rowIdx}-${cellIdx}`)}
                     </td>
                   ))}
@@ -236,7 +236,7 @@ export function renderMarkdown(source: string): ReactNode[] {
         i += 1;
       }
       const itemNodes = items.map((item, idx) => (
-        <li key={idx} className="my-1 leading-7 text-slate-700">{renderInline(item, `li${idx}`)}</li>
+        <li key={idx} className="my-1 leading-7 text-slate-700 dark:text-slate-300">{renderInline(item, `li${idx}`)}</li>
       ));
       blocks.push(
         ordered ? (
@@ -266,7 +266,7 @@ export function renderMarkdown(source: string): ReactNode[] {
 
 export default function MarkdownView({ content }: { content: string }) {
   if (content.trim() === '') {
-    return <p className="p-6 text-sm text-slate-500 md:p-10">Catatan ini kosong.</p>;
+    return <p className="p-6 text-sm text-slate-500 dark:text-slate-400 md:p-10">Catatan ini kosong.</p>;
   }
   return <div className="mx-auto w-full max-w-3xl break-words px-6 py-6 text-[15px] md:px-10 md:py-8">{renderMarkdown(content)}</div>;
 }
