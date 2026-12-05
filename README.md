@@ -6,7 +6,7 @@ ke orang lain — perubahan tersinkron lewat WebSocket dan dipersist ke MySQL.
 ## Fitur
 
 - Catatan baru dibuat sekali klik tanpa akun (`/new`); URL edit (`/e/:slug`) dan URL baca (`/v/:slug`) terpisah
-- Halaman awal (`/`) menampilkan daftar catatan yang pernah dibuat atau dibuka di perangkat ini, dikenali lewat kode perangkat anonim (UUID di browser), tanpa login. Setiap catatan bisa diberi tag (maks. 10, per perangkat) dan daftar bisa difilter per tag
+- Halaman awal (`/`) menampilkan daftar catatan yang pernah dibuat atau dibuka di perangkat ini, dikenali lewat kode perangkat anonim (UUID di browser), tanpa login. Perangkat yang belum punya catatan sama sekali langsung dibawa ke `/new` pada kunjungan pertama, jadi alur satu klik untuk pengguna baru tetap berlaku. Setiap catatan bisa diberi tag (maks. 10, per perangkat) dan daftar bisa difilter per tag
 - Pencarian judul dan isi catatan di daftar perangkat (tanpa membedakan huruf besar/kecil, termasuk sebagian kata), dengan cuplikan dan penanda kata yang cocok. Isi catatan berpassword tidak ikut dicari
 - Kode perangkat bisa disalin dan dipakai di browser lain untuk membuka daftar yang sama
 - Sinkronisasi real-time antar-tab dan antar-pengguna (WebSocket, broadcast per room)

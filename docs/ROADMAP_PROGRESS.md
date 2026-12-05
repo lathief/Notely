@@ -53,12 +53,12 @@ Migrasi baru: `000002_create_device_notes`, `000003_create_device_note_tags`. Ti
 - `last_opened_at` memakai presisi milidetik (`TIMESTAMP(3)`). Dengan presisi detik, catatan yang dibuka dalam detik yang sama berurutan acak (ketahuan saat uji di browser).
 
 ### Task 8: Daftar catatan
-- `GET/DELETE /api/v1/devices/me/notes`. Halaman `/` kini daftar catatan perangkat, dan `/new` menggantikan perilaku lama `/` (buat catatan lalu buka).
+- `GET/DELETE /api/v1/devices/me/notes`. Halaman `/` kini daftar catatan perangkat, dan `/new` memegang perilaku lama `/` (buat catatan lalu buka). Pada pemuatan pertama, perangkat tanpa satu pun catatan langsung dialihkan ke `/new` agar alur satu klik untuk pengguna baru tidak hilang. Pengalihan ini tidak berlaku saat daftar dikosongkan sendiri, saat pemuatan gagal, atau setelah mengimpor kode perangkat yang kosong.
 - Melepas catatan dari daftar tidak menghapus catatannya. Ada konfirmasi karena tautan edit hilang dari daftar.
 
 ### Task 9: Tag
 - Tag per perangkat, maks. 10 per catatan, dinormalkan (huruf kecil, `#` dibuang, spasi jadi `-`), validasi sama di klien dan server (diuji di keduanya). Filter tag dan daftar tag dengan jumlah.
-- `shortcut`: batas 10 tag dicek di usecase sebelum insert (tidak atomik), jadi permintaan paralel dari satu perangkat bisa melebihinya beberapa tag. Cukup untuk batas kenyamanan.
+- Batas 10 tag ditegakkan atomik di repository: transaksi yang mengunci baris `device_notes` (`SELECT ... FOR UPDATE`), menghitung, lalu menyisipkan. Awalnya dicek di usecase sebelum insert (tidak atomik). Tes konkurensi (30 permintaan paralel, hasil harus tepat 10) terbukti gagal tanpa kunci (30 tag tersimpan) dan lulus dengan kunci.
 - Bug yang ditangkap test: handler awalnya memperlakukan `nil` dari pembuat respons sebagai "bukan error dikenal", sehingga semua error tag menjadi 500. Diperbaiki sebelum commit.
 
 ### Task 10: Pencarian

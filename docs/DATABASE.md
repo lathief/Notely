@@ -49,7 +49,9 @@ Indeks: `(device_id, last_opened_at)`. Pencatatan memakai `INSERT ... AS new ON 
 
 ## Tabel `device_note_tags`
 
-Tag bersifat pribadi per perangkat. Maksimum 10 tag per catatan (ditegakkan di usecase), 32 karakter per tag.
+Tag bersifat pribadi per perangkat. Maksimum 10 tag per catatan, 32 karakter per tag. Batas jumlah ditegakkan atomik di
+repository: `AddTag` membuka transaksi, mengunci baris `device_notes` yang bersangkutan (`SELECT ... FOR UPDATE`), menghitung
+tag, lalu menyisipkan, sehingga permintaan paralel untuk catatan yang sama berjalan bergantian.
 
 | Kolom | Tipe | Catatan |
 | --- | --- | --- |

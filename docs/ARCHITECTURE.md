@@ -43,7 +43,7 @@ flowchart LR
 - **Kepemilikan:** setiap query repository selalu memakai `device_id` dari header, tidak pernah dari parameter. Perangkat lain mendapat `404` untuk catatan/tag milik perangkat ini.
 - **Daftar:** satu query `device_notes JOIN notes` dengan filter kedaluwarsa, filter tag (`EXISTS`), dan pencarian (`LIKE` per istilah), lalu satu query tambahan untuk tag semua baris di halaman itu. Slug yang dikembalikan mengikuti role.
 - **Pencarian:** istilah dari `domain.SearchTerms` (huruf/angka saja, jadi aman disisipkan sebagai parameter `LIKE`). Catatan berpassword hanya dicocokkan lewat judul dan `snippet`-nya `NULL` (isinya tidak dibuka). Alasan tidak memakai FULLTEXT ada di [DATABASE.md](DATABASE.md#pencarian).
-- **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar, `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
+- **Frontend:** `HomePage` memegang state daftar, filter tag, dan query (debounce 300 ms). Hanya respons permintaan terbaru yang dipakai (penghitung `requestId`), jadi hasil pencarian lama tidak menimpa yang baru. `/` adalah daftar (dan pada pemuatan pertama dialihkan ke `/new` bila perangkat belum punya catatan sama sekali), `/new` membuat catatan dan membukanya. `DeviceSettingsModal` menampilkan/menyalin kode (disamarkan bawaan) dan menerapkan kode dari perangkat lain setelah konfirmasi, lalu memeriksa jumlah catatannya untuk mendeteksi salah ketik.
 
 ## Frontend (Phase 1)
 
