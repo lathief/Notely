@@ -66,14 +66,16 @@ const lightTheme: Extension = [
 
 const darkTheme: Extension = [
   oneDark,
-  // Samakan dengan dark:bg-slate-900 pada halaman
-  EditorView.theme(
-    {
-      '&': { backgroundColor: '#0f172a' },
-      '.cm-gutters': { backgroundColor: '#0f172a', color: '#64748b' },
-      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#1e293b' },
-    },
-    { dark: true },
+  // Samakan dengan dark:bg-slate-900 pada halaman. Prec.highest karena oneDark memakai selektor yang sama.
+  Prec.highest(
+    EditorView.theme(
+      {
+        '&': { backgroundColor: '#0f172a' },
+        '.cm-gutters': { backgroundColor: '#0f172a', color: '#64748b' },
+        '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#1e293b' },
+      },
+      { dark: true },
+    ),
   ),
 ];
 
