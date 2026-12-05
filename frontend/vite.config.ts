@@ -13,6 +13,8 @@ export default defineConfig({
     },
   },
   test: {
+    // e2e/*.spec.ts dijalankan Playwright, bukan Vitest
+    include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
   },
 });

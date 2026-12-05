@@ -51,9 +51,46 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  docker:
+  # Membangun image lewat docker compose (menggantikan job build terpisah) lalu menjalankan E2E Playwright
+  # terhadap stack penuh: nginx + backend + MySQL.
+  e2e:
     runs-on: ubuntu-latest
     needs: [backend, frontend]
+    env:
+      # Semua tes berasal dari satu IP, jadi batas bawaan (10 catatan baru dan 60 permintaan per menit) dilonggarkan
+      CREATE_RATE_LIMIT: 1000
+      API_RATE_LIMIT: 1000
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Bangun dan jalankan stack
+        run: docker compose up --build -d
+      - name: Tunggu backend siap
+        run: curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-connrefused --retry-all-errors http://127.0.0.1:8080/health
+      - name: Pasang dependensi dan Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Jalankan E2E
+        working-directory: frontend
+        run: npm run e2e
+      - name: Unggah laporan Playwright
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+      - name: Log container saat gagal
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+      - name: Matikan stack
+        if: always()
+        run: docker compose down -v
