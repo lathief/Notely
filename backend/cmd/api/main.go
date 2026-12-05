@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -49,6 +50,8 @@ func main() {
 	app := httpDelivery.NewApp(noteUC, wsHub, httpDelivery.Options{
 		AllowedOrigins: splitList(os.Getenv("ALLOWED_ORIGINS")),
 		ProxyHeader:    os.Getenv("PROXY_HEADER"),
+
+		CreateLimitPerMinute: envInt("CREATE_RATE_LIMIT"),
 	})
 
 	port := os.Getenv("PORT")
@@ -74,6 +77,20 @@ func main() {
 func fatal(msg string, err error) {
 	slog.Error(msg, "err", err)
 	os.Exit(1)
+}
+
+// envInt membaca bilangan bulat dari env. Kosong atau tidak valid mengembalikan 0 (artinya: pakai default).
+func envInt(key string) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		slog.Warn("nilai env tidak valid, memakai default", "key", key, "value", v)
+		return 0
+	}
+	return n
 }
 
 func splitList(s string) []string {

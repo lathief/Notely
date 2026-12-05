@@ -10,15 +10,26 @@ export class ApiError extends Error {
   }
 }
 
+// Dipakai bila server (atau proxy di depannya) membalas tanpa body JSON.
+const STATUS_MESSAGE: Record<number, string> = {
+  413: 'Judul atau isi catatan melebihi batas.',
+  429: 'Terlalu banyak permintaan, coba lagi sebentar.',
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   });
   const text = await res.text();
-  const body = text ? JSON.parse(text) : {};
+  let body: { error?: string } = {};
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    /* body bukan JSON, pakai pesan bawaan di bawah */
+  }
   if (!res.ok) {
-    throw new ApiError(body.error ?? 'Terjadi kesalahan pada server', res.status);
+    throw new ApiError(body.error ?? STATUS_MESSAGE[res.status] ?? 'Terjadi kesalahan pada server', res.status);
   }
   return body as T;
 }
@@ -31,6 +42,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
+  // Field yang tidak dikirim dibiarkan seperti semula di server; password "" atau ttl_hours 0 menghapus.
   updateSettings: (editSlug: string, payload: { password?: string; ttl_hours?: number }) =>
     request<{ status: string }>(`/notes/${encodeURIComponent(editSlug)}/settings`, {
       method: 'PATCH',

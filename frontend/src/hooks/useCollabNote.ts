@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccessMode, WSMessage } from '../types/note';
+import { checkLimits } from '../lib/limits';
 
 export type SyncStatus = 'IDLE' | 'SYNCING' | 'SAVED' | 'OFFLINE';
 
@@ -24,6 +25,7 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
   const [connected, setConnected] = useState(false);
   const [activeUsers, setActiveUsers] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('IDLE');
+  const [limitError, setLimitError] = useState<string | null>(null);
 
   const senderIdRef = useRef<string>(newSenderId());
   const socketRef = useRef<WebSocket | null>(null);
@@ -90,7 +92,8 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
         }
       };
       socket.onerror = () => socket?.close();
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (event.code === 1009) setLimitError('Perubahan terakhir ditolak server karena melebihi batas ukuran.');
         setConnected(false);
         setSyncStatus('OFFLINE');
         if (disposed) return;
@@ -149,24 +152,13 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
     [accessMode],
   );
 
-  const updateTitle = useCallback(
-    (value: string) => {
-      setTitle(value);
-      sendUpdate({ title: value, content: stateRef.current.content });
-    },
-    [sendUpdate],
-  );
-
-  const updateContent = useCallback(
-    (value: string) => {
-      setContent(value);
-      sendUpdate({ title: stateRef.current.title, content: value });
-    },
-    [sendUpdate],
-  );
-
-  const updateAll = useCallback(
+  // Semua perubahan lokal lewat sini. Perubahan yang melewati batas server ditolak di klien,
+  // karena server akan menutup koneksi dan klien kembali ke state tersimpan terakhir.
+  const applyLocal = useCallback(
     (nextTitle: string, nextContent: string) => {
+      const err = checkLimits(nextTitle, nextContent);
+      setLimitError(err);
+      if (err) return;
       setTitle(nextTitle);
       setContent(nextContent);
       sendUpdate({ title: nextTitle, content: nextContent });
@@ -174,14 +166,19 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
     [sendUpdate],
   );
 
+  const updateTitle = useCallback((value: string) => applyLocal(value, stateRef.current.content), [applyLocal]);
+
+  const updateContent = useCallback((value: string) => applyLocal(stateRef.current.title, value), [applyLocal]);
+
+  const updateAll = applyLocal;
+
   const insertText = useCallback(
     (text: string) => {
       const current = stateRef.current.content;
       const next = current.length > 0 && !current.endsWith('\n') ? `${current}\n${text}` : `${current}${text}`;
-      setContent(next);
-      sendUpdate({ title: stateRef.current.title, content: next });
+      applyLocal(stateRef.current.title, next);
     },
-    [sendUpdate],
+    [applyLocal],
   );
 
   return {
@@ -190,6 +187,7 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
     connected,
     activeUsers,
     syncStatus,
+    limitError,
     updateTitle,
     updateContent,
     updateAll,

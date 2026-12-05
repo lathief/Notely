@@ -69,6 +69,15 @@ docker compose up --build -d
 Skema dibuat otomatis oleh backend saat start. Volume MySQL lama (dibuat sebelum golang-migrate) tetap
 kompatibel karena migrasi pertama memakai `CREATE TABLE IF NOT EXISTS`.
 
+### Catatan upgrade dari versi sebelum Phase 0
+
+- Port MySQL 3306 tidak dipublikasikan lagi, jadi tool seperti DBeaver di `localhost:3306` tidak tersambung. Gunakan `docker compose exec db mysql -p`.
+- Port backend 8080 hanya terikat ke `127.0.0.1`.
+- WebSocket menolak `Origin` yang host-nya berbeda dari `Host`. Di belakang proxy yang mengubah `Host`, isi `ALLOWED_ORIGINS` dengan origin publik (mis. `https://notely.example`).
+- `PROXY_HEADER=X-Real-IP` hanya aman bila backend tidak bisa dijangkau langsung dari internet. Jangan menyalinnya ke deployment lain tanpa memeriksa hal itu.
+- Tanpa `ALLOWED_ORIGINS`, API tidak lagi mengirim header CORS. Frontend di origin lain akan diblokir browser.
+- `PATCH .../settings` tidak lagi menghapus password atau kedaluwarsa bila field-nya tidak dikirim.
+
 ## Menjalankan secara lokal (tanpa Docker)
 
 Butuh MySQL 8 dan Go 1.26+, Node 22+.
@@ -123,7 +132,7 @@ sebaiknya berisi satu statement. Detail skema: [docs/DATABASE.md](docs/DATABASE.
 | GET | `/api/v1/notes/:slug` | Ambil metadata catatan (konten disembunyikan jika berpassword) |
 | POST | `/api/v1/notes/:slug/verify` | Verifikasi password |
 | PUT | `/api/v1/notes/:edit_slug` | Simpan konten (optimistic versioning) |
-| PATCH | `/api/v1/notes/:edit_slug/settings` | Atur password (`password: ""` untuk menghapus) dan `ttl_hours` |
+| PATCH | `/api/v1/notes/:edit_slug/settings` | Atur password (`password: ""` untuk menghapus) dan `ttl_hours` (`0` untuk menghapus). Field yang tidak dikirim tidak diubah |
 | GET | `/health` | Health check |
 | WS | `/ws/notes/:slug` | Sinkronisasi real-time |
 
@@ -140,6 +149,7 @@ Kontrak lengkap (request, response, status code, batas): [docs/API.md](docs/API.
 | `PORT` | `8080` | Port HTTP backend |
 | `ALLOWED_ORIGINS` | kosong | Origin tambahan yang boleh membuka WebSocket (pisah koma, `*` = semua). Kosong = hanya Origin dengan host sama dengan request |
 | `PROXY_HEADER` | kosong | Header IP klien dari reverse proxy tepercaya (mis. `X-Real-IP`) untuk rate limit. Kosong = IP koneksi. Jangan diisi bila backend bisa dijangkau langsung dari internet |
+| `CREATE_RATE_LIMIT` | `10` | Batas `POST /api/v1/notes` per IP per menit. Naikkan bila banyak pengguna berbagi satu IP |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE` | `secret`, `notepad_db` | Hanya dipakai `docker-compose.yml` (lewat `.env`) |
 | `TEST_MYSQL_DSN` | kosong | Hanya untuk test integrasi, lihat bagian Test |
 | `WS_TOKEN_SECRET` | acak per proses | Kunci HMAC untuk token WebSocket catatan berpassword. Set nilai tetap bila backend dijalankan lebih dari satu replika |
@@ -156,6 +166,7 @@ Perlindungan penyalahgunaan:
 
 - Judul maksimum 255 karakter dan isi maksimum 1 MiB. Melewati batas: HTTP `413`, WebSocket ditutup dengan kode 1009.
 - `POST /api/v1/notes`: 10 permintaan/menit per IP. `POST /api/v1/notes/:slug/verify`: 10 permintaan/menit per IP dan slug. Selebihnya `429` dengan header `Retry-After`.
+- Tanpa header CORS secara default (frontend same-origin). Origin lain harus didaftarkan di `ALLOWED_ORIGINS`.
 - Koneksi WebSocket dengan header `Origin` asing ditolak (`403`). Klien tanpa `Origin` (non-browser) tetap diterima.
 - Pesan error internal (mis. kesalahan database) tidak dikirim ke klien. Log JSON tidak memuat query string, jadi `ws_token` tidak tercatat.
 

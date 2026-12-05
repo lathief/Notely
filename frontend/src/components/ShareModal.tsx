@@ -41,15 +41,17 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
   };
 
   const save = async () => {
-    if (passwordEnabled && !password) {
+    if (passwordEnabled && !isProtected && !password) {
       setFeedback('Masukkan password terlebih dahulu.');
       return;
     }
     setSaving(true);
     setFeedback(null);
     try {
+      // Password kosong pada catatan yang sudah berpassword = tetap (field tidak dikirim)
+      const keepPassword = passwordEnabled && isProtected && !password;
       await api.updateSettings(editSlug, {
-        password: passwordEnabled ? password : '',
+        ...(keepPassword ? {} : { password: passwordEnabled ? password : '' }),
         ttl_hours: ttlHours,
       });
       onSettingsSaved?.(passwordEnabled);

@@ -109,6 +109,39 @@ func TestUpdateSettings(t *testing.T) {
 	}
 }
 
+func TestUpdateSettingsKeepsUnspecifiedValues(t *testing.T) {
+	ctx := context.Background()
+	uc, _ := newUC(t)
+	n, _ := uc.CreateNote(ctx)
+
+	pw, ttl := "rahasia", 24
+	if err := uc.UpdateSettings(ctx, n.EditSlug, &pw, &ttl); err != nil {
+		t.Fatal(err)
+	}
+
+	// tidak mengirim apa pun: password dan ttl lama tetap
+	if err := uc.UpdateSettings(ctx, n.EditSlug, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := uc.GetBySlug(ctx, n.EditSlug)
+	if !got.IsProtected || got.ExpiresAt == nil {
+		t.Fatalf("nilai lama hilang: protected=%v expires=%v", got.IsProtected, got.ExpiresAt)
+	}
+	if ok, _ := uc.VerifyPassword(ctx, n.EditSlug, "rahasia"); !ok {
+		t.Fatal("password lama harus tetap berlaku")
+	}
+
+	// ttl 0 hanya menghapus kedaluwarsa, password tetap
+	zero := 0
+	if err := uc.UpdateSettings(ctx, n.EditSlug, nil, &zero); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = uc.GetBySlug(ctx, n.EditSlug)
+	if got.ExpiresAt != nil || !got.IsProtected {
+		t.Fatalf("ttl 0 harus menghapus kedaluwarsa saja: protected=%v expires=%v", got.IsProtected, got.ExpiresAt)
+	}
+}
+
 func TestSaveContentRejectsOversized(t *testing.T) {
 	ctx := context.Background()
 	uc, _ := newUC(t)

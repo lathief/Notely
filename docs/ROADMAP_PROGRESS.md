@@ -5,7 +5,7 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 
 | Phase | Branch | Task | Status |
 | --- | --- | --- | --- |
-| 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, menunggu review PR |
+| 0 Fondasi | `feat/phase-0-foundation` | 1 Test dan CI, 2 Migrasi, 3 Hardening | Selesai, PR #1 di-merge (CI hijau). Tindak lanjut: `fix/phase-0-followup` |
 | 1 Editor dan tema | `feat/phase-1-editor-theme` | 4 Tema gelap, 5 CodeMirror 6, 6 Toolbar | Belum |
 | 2 Device, daftar, pencarian | `feat/phase-2-device-notes-search` | 7 Device ID, 8 Daftar, 9 Tag, 10 Pencarian, 11 Ekspor/impor device ID | Belum |
 | 3 CRDT | `feat/phase-3-crdt-yjs` | 12 Relay Yjs, 13 Binding frontend, 14 Awareness, 15 Kompaksi | Belum |
@@ -28,7 +28,7 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 
 ### Task 3: Hardening
 - Batas judul 255 karakter dan isi 1 MiB di satu tempat (`domain.ValidateNoteInput`). `413` untuk HTTP, close 1009 untuk WebSocket.
-- Rate limit pembuatan dan verifikasi password. Limiter lama (60/menit) di Docker sebelumnya memakai IP kontainer nginx sehingga dipakai bersama semua pengguna. Sekarang memakai `X-Real-IP` lewat `PROXY_HEADER`, dan port backend di host hanya di loopback agar header tidak bisa dipalsukan dari luar.
+- Rate limit pembuatan dan verifikasi password. Tanpa `PROXY_HEADER`, Fiber memakai IP koneksi TCP, yaitu IP kontainer nginx bila lewat Docker, sehingga limiter 60/menit yang lama berlaku bersama untuk semua pengguna (dari dokumentasi Fiber, tidak diukur sebelum perubahan). Sekarang memakai `X-Real-IP` lewat `PROXY_HEADER`, dan port backend di host hanya di loopback agar header tidak bisa dipalsukan dari luar.
 - Pengecekan Origin WebSocket. nginx kini meneruskan `Host $http_host` (dengan port) di `/ws/`.
 - Log JSON dengan `slog`, pesan error 500 tidak lagi membocorkan detail.
 - Perbaikan data race yang sudah ada: goroutine penulis WebSocket memakai `Conn` yang sudah dikembalikan ke pool setelah handler return. Handler kini menunggu goroutine itu selesai, dan penulisan diberi deadline 10 detik.
@@ -39,7 +39,17 @@ Setiap phase dikerjakan di branch sendiri dan di-merge lewat Pull Request.
 - Stack Docker: create catatan lewat nginx, `429` setelah 10 permintaan, WebSocket dengan Origin asing `403`, log JSON.
 
 ### Catatan untuk phase berikutnya
-- Frontend belum menangani `413`/`429` dengan pesan khusus, dan impor file di atas 1 MiB akan membuat koneksi WS ditutup lalu tersambung ulang tanpa menyimpan perubahan itu.
-- `PATCH .../settings` tanpa `password` menghapus password yang ada (perilaku lama, belum diubah).
-- Batas CORS masih `*` (tanpa kredensial).
+- Sudah ditangani di tindak lanjut di bawah: pesan `413`/`429` di frontend, batas ukuran di klien, semantik `PATCH settings`, CORS, dan batas pembuatan yang bisa diatur.
+- Dialog Bagikan selalu mengirim `ttl_hours` (default "Tidak kedaluwarsa") karena UI belum menerima `expires_at`. Menyimpan password di sana tetap mereset kedaluwarsa. Perlu diperbaiki bersama pekerjaan UI berikutnya.
 - Penjelasan batasan Device ID (bukan autentikasi) ditambahkan di Phase 2 saat fiturnya ada.
+
+## Phase 0: tindak lanjut (`fix/phase-0-followup`)
+
+Menutup temuan yang tersisa setelah PR #1.
+
+- **Frontend, 413 dan 429:** `api/client.ts` tidak lagi gagal mem-parsing body non-JSON dan memberi pesan jelas untuk 413 dan 429. Pembuatan catatan dari editor yang gagal kini menampilkan pesan, bukan unhandled rejection.
+- **Frontend, batas ukuran:** `lib/limits.ts` mencerminkan batas server (255 karakter, 1 MiB). Semua perubahan lokal di `useCollabNote` lewat satu fungsi yang menolak perubahan di atas batas dan menampilkan pesan. Impor file dicek sebelum dialog konfirmasi. Close code 1009 dari server juga ditampilkan.
+- **`PATCH settings`:** field yang tidak dikirim dibiarkan seperti semula (sebelumnya menghapus). Dialog Bagikan tidak mengirim `password` bila catatan sudah berpassword dan kolomnya dikosongkan, sesuai placeholder "kosongkan untuk tetap". Error internal tidak lagi bocor sebagai `400`: kini `403`, `404`, `410`, atau `500` generik.
+- **CORS:** tidak ada lagi `*`. Header CORS hanya dikirim untuk origin di `ALLOWED_ORIGINS`.
+- **Rate limit:** limiter umum kini membalas JSON + `Retry-After`. Batas pembuatan catatan bisa diatur lewat `CREATE_RATE_LIMIT` untuk pengguna yang berbagi IP.
+- **Belum diuji otomatis:** logika di `useCollabNote` dan `Editor` (butuh Testing Library, direncanakan di Task 4). Yang diuji: `checkLimits`, `api/client`, dan seluruh sisi backend.
