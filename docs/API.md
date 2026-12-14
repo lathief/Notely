@@ -85,12 +85,11 @@ Pemeriksaan akses dilakukan lebih dulu daripada pembacaan body.
 - `409`: `version` usang. `413`: melewati batas ukuran.
 
 ### `PATCH /api/v1/notes/:edit_slug/settings`
-Body: `{"password": "<atau kosong untuk hapus>", "ttl_hours": 24}`. `expires_in_hours` diterima sebagai alias `ttl_hours`.
-Field yang tidak dikirim dibiarkan seperti semula. `password: ""` menghapus password, dan `ttl_hours` ≤ 0 menghapus kedaluwarsa.
-API tidak membatasi nilai maksimum `ttl_hours`. Dialog Bagikan di frontend hanya menawarkan 1, 24, 168 (7 hari), dan 720 (30 hari) jam,
-atau tanpa kedaluwarsa.
+Body: `{"password": "<8-72 byte UTF-8, atau kosong untuk hapus>", "ttl_hours": 24}`. `expires_in_hours` diterima sebagai alias `ttl_hours`.
+Field yang tidak dikirim dibiarkan seperti semula. `password: ""` menghapus password, dan `ttl_hours: 0` menghapus kedaluwarsa.
+Batas validasi: `password` (jika tidak kosong) wajib **8–72 byte UTF-8** (selaras batas maksimum bcrypt); `ttl_hours` wajib `0` atau antara **1 hingga 8760 jam** (1 tahun). Dialog Bagikan di frontend menawarkan 1, 24, 168 (7 hari), dan 720 (30 hari) jam, atau tanpa kedaluwarsa.
 - `200`: `{"status": "SETTINGS_UPDATED"}`.
-- `400`: body bukan JSON yang valid.
+- `400`: body bukan JSON yang valid, panjang `password` di luar 8–72 byte, atau `ttl_hours` di luar `0` / `1..8760`.
 - `403`: bukan `edit_slug`. `404`: slug tidak ada. `410`: kedaluwarsa.
 
 ### `GET /api/v1/devices/me/notes`
