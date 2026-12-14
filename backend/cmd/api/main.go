@@ -15,6 +15,7 @@ import (
 	"notely/internal/repository/mysql"
 	"notely/internal/usecase"
 	"notely/internal/worker"
+	"notely/pkg/wstoken"
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
@@ -22,6 +23,11 @@ import (
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
+	wsSigner, err := wstoken.NewSignerFromEnv(10 * time.Minute)
+	if err != nil {
+		fatal("konfigurasi WS_TOKEN_SECRET tidak valid", err)
+	}
 
 	dsn := os.Getenv("MYSQL_DSN")
 	if dsn == "" {
@@ -58,6 +64,7 @@ func main() {
 
 		CreateLimitPerMinute: envInt("CREATE_RATE_LIMIT"),
 		APILimitPerMinute:    envInt("API_RATE_LIMIT"),
+		WSSigner:             wsSigner,
 	})
 
 	port := os.Getenv("PORT")

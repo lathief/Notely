@@ -5,12 +5,35 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const (
+	MinSecretBytes        = 32
+	InsecureDefaultSecret = "dev-only-ganti-di-produksi"
+)
+
+var ErrInsecureSecret = errors.New("WS_TOKEN_SECRET wajib diisi minimal 32 byte dan bukan nilai default pada mode non-development")
+
+// ValidateSecret memeriksa kelayakan WS_TOKEN_SECRET. Pada mode non-development (mis. APP_ENV=production),
+// secret kosong, kurang dari 32 byte, atau sama dengan nilai default contoh akan ditolak (fail-closed).
+func ValidateSecret(appEnv, secret string) error {
+	env := strings.ToLower(strings.TrimSpace(appEnv))
+	switch env {
+	case "", "dev", "development", "local", "test":
+		return nil
+	}
+	trimmed := strings.TrimSpace(secret)
+	if len(trimmed) < MinSecretBytes || trimmed == InsecureDefaultSecret {
+		return ErrInsecureSecret
+	}
+	return nil
+}
 
 // Signer membuat token akses WebSocket berumur pendek untuk catatan berpassword.
 // Token hanya dikirim ke server melalui query string setelah password terverifikasi.
@@ -19,15 +42,30 @@ type Signer struct {
 	ttl    time.Duration
 }
 
-func NewSigner(ttl time.Duration) *Signer {
-	secret := []byte(os.Getenv("WS_TOKEN_SECRET"))
+func NewSignerFromEnv(ttl time.Duration) (*Signer, error) {
+	return NewSignerWithConfig(ttl, os.Getenv("APP_ENV"), os.Getenv("WS_TOKEN_SECRET"))
+}
+
+func NewSignerWithConfig(ttl time.Duration, appEnv, rawSecret string) (*Signer, error) {
+	if err := ValidateSecret(appEnv, rawSecret); err != nil {
+		return nil, err
+	}
+	secret := []byte(rawSecret)
 	if len(secret) == 0 {
-		secret = make([]byte, 32)
+		secret = make([]byte, MinSecretBytes)
 		if _, err := rand.Read(secret); err != nil {
-			panic("wstoken: gagal membuat secret: " + err.Error())
+			return nil, fmt.Errorf("wstoken: gagal membuat secret: %w", err)
 		}
 	}
-	return &Signer{secret: secret, ttl: ttl}
+	return &Signer{secret: secret, ttl: ttl}, nil
+}
+
+func NewSigner(ttl time.Duration) *Signer {
+	s, err := NewSignerWithConfig(ttl, "", os.Getenv("WS_TOKEN_SECRET"))
+	if err != nil {
+		panic(err)
+	}
+	return s
 }
 
 func (s *Signer) Sign(noteID string) string {

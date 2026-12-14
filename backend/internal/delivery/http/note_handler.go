@@ -34,7 +34,10 @@ func (h *NoteHandler) touch(c *fiber.Ctx, note *domain.Note) {
 }
 
 func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) {
-	signer := wstoken.NewSigner(10 * time.Minute)
+	signer := opts.WSSigner
+	if signer == nil {
+		signer = wstoken.NewSigner(10 * time.Minute)
+	}
 	h := &NoteHandler{uc: uc, devices: devices, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
