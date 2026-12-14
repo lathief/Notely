@@ -52,8 +52,8 @@ Beberapa instance yang start bersamaan aman karena golang-migrate memakai `GET_L
 | Kolom | Tipe | Catatan |
 | --- | --- | --- |
 | `id` | `CHAR(36)` PK | UUID |
-| `edit_slug` | `VARCHAR(32)` UNIQUE | 12 karakter acak, berfungsi sebagai bearer token edit |
-| `view_slug` | `VARCHAR(32)` UNIQUE | 12 karakter acak, hanya baca |
+| `edit_slug` | `VARCHAR(32)` UNIQUE | 12 karakter acak base62 (`crypto/rand`, rejection sampling), bearer token edit |
+| `view_slug` | `VARCHAR(32)` UNIQUE | 12 karakter acak base62 (`crypto/rand`, rejection sampling), hanya baca |
 | `title` | `VARCHAR(255)` | Default `Untitled Note`. Dibatasi 255 karakter oleh aplikasi |
 | `content` | `LONGTEXT` | Dibatasi 1 MiB oleh aplikasi |
 | `version` | `INT UNSIGNED` | Optimistic locking, naik 1 per flush |

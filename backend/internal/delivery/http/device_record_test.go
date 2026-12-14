@@ -50,7 +50,7 @@ func TestOpenNoteWithoutValidDeviceIDStillWorks(t *testing.T) {
 
 func TestProtectedNoteIsRecordedOnlyAfterVerify(t *testing.T) {
 	e := newEnv(t, httpd.Options{})
-	pw := "rahasia"
+	pw := "rahasia12"
 	if err := e.uc.UpdateSettings(t.Context(), e.note.EditSlug, &pw, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestProtectedNoteIsRecordedOnlyAfterVerify(t *testing.T) {
 		t.Fatal("password salah tidak boleh mencatat")
 	}
 
-	doAs(t, e.app, testDevice, "POST", "/api/v1/notes/"+e.note.EditSlug+"/verify", `{"password":"rahasia"}`)
+	doAs(t, e.app, testDevice, "POST", "/api/v1/notes/"+e.note.EditSlug+"/verify", `{"password":"rahasia12"}`)
 	if got, ok := e.devices.Get(testDevice, e.note.ID); !ok || got.Role != domain.AccessModeEdit {
 		t.Fatalf("setelah verifikasi benar harus tercatat: %+v ok=%v", got, ok)
 	}

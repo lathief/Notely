@@ -10,6 +10,7 @@ import (
 	"notely/internal/delivery/ws"
 	"notely/internal/domain"
 	"notely/internal/usecase"
+	"notely/pkg/wstoken"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
@@ -35,6 +36,8 @@ type Options struct {
 	CreateLimitPerMinute int
 	// APILimitPerMinute: batas semua /api/v1/notes/* per IP per menit. 0 = default (60).
 	APILimitPerMinute int
+	// WSSigner: penanda tangan token WebSocket. Nil = buat baru dari env (mode dev/test).
+	WSSigner *wstoken.Signer
 }
 
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.

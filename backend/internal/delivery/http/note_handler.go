@@ -34,7 +34,10 @@ func (h *NoteHandler) touch(c *fiber.Ctx, note *domain.Note) {
 }
 
 func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) {
-	signer := wstoken.NewSigner(10 * time.Minute)
+	signer := opts.WSSigner
+	if signer == nil {
+		signer = wstoken.NewSigner(10 * time.Minute)
+	}
 	h := &NoteHandler{uc: uc, devices: devices, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
@@ -180,6 +183,10 @@ func (h *NoteHandler) UpdateSettings(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Catatan sudah kedaluwarsa"})
 		case errors.Is(err, domain.ErrUnauthorized):
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Akses ditolak"})
+		case errors.Is(err, domain.ErrInvalidPasswordLength):
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Password harus 8 hingga 72 byte"})
+		case errors.Is(err, domain.ErrInvalidTTL):
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ttl_hours harus 0 atau antara 1 hingga 8760 jam"})
 		}
 		return internalError(c, err)
 	}

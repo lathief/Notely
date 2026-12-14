@@ -53,6 +53,13 @@ export default function ShareModal({ editSlug, viewSlug, isProtected, onClose, o
       setFeedback('Masukkan password terlebih dahulu.');
       return;
     }
+    if (passwordEnabled && password) {
+      const byteLen = new TextEncoder().encode(password).length;
+      if (byteLen < 8 || byteLen > 72) {
+        setFeedback('Password harus 8 hingga 72 byte.');
+        return;
+      }
+    }
     setSaving(true);
     setFeedback(null);
     try {
