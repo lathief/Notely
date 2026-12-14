@@ -91,11 +91,14 @@ func (u *NoteUsecase) UpdateSettings(ctx context.Context, editSlug string, newPa
 		return domain.ErrUnauthorized
 	}
 
-	// nil = biarkan nilai lama; password "" atau ttl <= 0 = hapus
+	// nil = biarkan nilai lama; password "" atau ttl == 0 = hapus
 	hashPtr := note.PasswordHash
 	if newPassword != nil {
 		hashPtr = nil
 		if *newPassword != "" {
+			if n := len(*newPassword); n < domain.MinPasswordBytes || n > domain.MaxPasswordBytes {
+				return domain.ErrInvalidPasswordLength
+			}
 			hashed, err := bcrypt.GenerateFromPassword([]byte(*newPassword), bcrypt.DefaultCost)
 			if err != nil {
 				return err
@@ -107,6 +110,9 @@ func (u *NoteUsecase) UpdateSettings(ctx context.Context, editSlug string, newPa
 
 	expPtr := note.ExpiresAt
 	if ttlHours != nil {
+		if *ttlHours < 0 || *ttlHours > domain.MaxTTLHours {
+			return domain.ErrInvalidTTL
+		}
 		expPtr = nil
 		if *ttlHours > 0 {
 			exp := time.Now().UTC().Add(time.Duration(*ttlHours) * time.Hour)

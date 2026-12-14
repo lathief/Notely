@@ -68,11 +68,11 @@ func TestPasswordFlow(t *testing.T) {
 		t.Fatalf("catatan tanpa password harus lolos: ok=%v err=%v", ok, err)
 	}
 
-	pw := "rahasia"
+	pw := "rahasia12"
 	if err := uc.UpdateSettings(ctx, n.EditSlug, &pw, nil); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := uc.VerifyPassword(ctx, n.ViewSlug, "rahasia"); !ok {
+	if ok, _ := uc.VerifyPassword(ctx, n.ViewSlug, "rahasia12"); !ok {
 		t.Fatal("password benar ditolak")
 	}
 	if ok, _ := uc.VerifyPassword(ctx, n.ViewSlug, "salah"); ok {
@@ -114,7 +114,7 @@ func TestUpdateSettingsKeepsUnspecifiedValues(t *testing.T) {
 	uc, _ := newUC(t)
 	n, _ := uc.CreateNote(ctx)
 
-	pw, ttl := "rahasia", 24
+	pw, ttl := "rahasia12", 24
 	if err := uc.UpdateSettings(ctx, n.EditSlug, &pw, &ttl); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestUpdateSettingsKeepsUnspecifiedValues(t *testing.T) {
 	if !got.IsProtected || got.ExpiresAt == nil {
 		t.Fatalf("nilai lama hilang: protected=%v expires=%v", got.IsProtected, got.ExpiresAt)
 	}
-	if ok, _ := uc.VerifyPassword(ctx, n.EditSlug, "rahasia"); !ok {
+	if ok, _ := uc.VerifyPassword(ctx, n.EditSlug, "rahasia12"); !ok {
 		t.Fatal("password lama harus tetap berlaku")
 	}
 
@@ -173,5 +173,35 @@ func TestSaveContent(t *testing.T) {
 	}
 	if _, err := uc.SaveContent(ctx, n.ID, "t", "x", 1); !errors.Is(err, domain.ErrVersionConflict) {
 		t.Fatalf("versi usang harus konflik, got %v", err)
+	}
+}
+
+func TestUpdateSettingsValidation(t *testing.T) {
+	ctx := context.Background()
+	uc, _ := newUC(t)
+	n, _ := uc.CreateNote(ctx)
+
+	shortPw := "1234567"
+	if err := uc.UpdateSettings(ctx, n.EditSlug, &shortPw, nil); !errors.Is(err, domain.ErrInvalidPasswordLength) {
+		t.Fatalf("password 7 byte harus ditolak: got %v", err)
+	}
+	longPw := strings.Repeat("a", domain.MaxPasswordBytes+1)
+	if err := uc.UpdateSettings(ctx, n.EditSlug, &longPw, nil); !errors.Is(err, domain.ErrInvalidPasswordLength) {
+		t.Fatalf("password 73 byte harus ditolak: got %v", err)
+	}
+	exactPw := strings.Repeat("a", domain.MaxPasswordBytes)
+	if err := uc.UpdateSettings(ctx, n.EditSlug, &exactPw, nil); err != nil {
+		t.Fatalf("password tepat 72 byte harus diterima: got %v", err)
+	}
+
+	for _, badTTL := range []int{-1, domain.MaxTTLHours + 1, 2562048} {
+		ttl := badTTL
+		if err := uc.UpdateSettings(ctx, n.EditSlug, nil, &ttl); !errors.Is(err, domain.ErrInvalidTTL) {
+			t.Fatalf("ttl=%d harus ditolak: got %v", badTTL, err)
+		}
+	}
+	maxTTL := domain.MaxTTLHours
+	if err := uc.UpdateSettings(ctx, n.EditSlug, nil, &maxTTL); err != nil {
+		t.Fatalf("ttl=%d harus diterima: got %v", maxTTL, err)
 	}
 }

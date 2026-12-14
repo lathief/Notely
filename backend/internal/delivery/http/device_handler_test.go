@@ -106,7 +106,7 @@ func TestListNotesHidesExpiredAndFlagsProtected(t *testing.T) {
 
 	past := time.Now().Add(-time.Minute)
 	e.notes.Notes[notes[0].ID].ExpiresAt = &past
-	pw := "rahasia"
+	pw := "rahasia12"
 	if err := e.uc.UpdateSettings(t.Context(), notes[1].EditSlug, &pw, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -84,7 +84,7 @@ func TestSettingsKeepUnspecifiedFields(t *testing.T) {
 		return do(t, app, "PATCH", "/api/v1/notes/"+slug+"/settings", body).StatusCode
 	}
 
-	if got := patch(note.EditSlug, `{"password":"rahasia","ttl_hours":24}`); got != 200 {
+	if got := patch(note.EditSlug, `{"password":"rahasia12","ttl_hours":24}`); got != 200 {
 		t.Fatalf("set: status %d", got)
 	}
 	// hanya ttl: password lama harus tetap
@@ -104,6 +104,19 @@ func TestSettingsErrors(t *testing.T) {
 	}
 	if got := do(t, app, "PATCH", "/api/v1/notes/tidak-ada/settings", `{}`).StatusCode; got != 404 {
 		t.Errorf("slug tidak ada: status %d, want 404", got)
+	}
+	if got := do(t, app, "PATCH", "/api/v1/notes/"+note.EditSlug+"/settings", `{"password":"pendek"}`).StatusCode; got != 400 {
+		t.Errorf("password < 8 byte: status %d, want 400", got)
+	}
+	longBody := `{"password":"` + strings.Repeat("a", 73) + `"}`
+	if got := do(t, app, "PATCH", "/api/v1/notes/"+note.EditSlug+"/settings", longBody).StatusCode; got != 400 {
+		t.Errorf("password > 72 byte: status %d, want 400", got)
+	}
+	if got := do(t, app, "PATCH", "/api/v1/notes/"+note.EditSlug+"/settings", `{"ttl_hours":8761}`).StatusCode; got != 400 {
+		t.Errorf("ttl > 8760: status %d, want 400", got)
+	}
+	if got := do(t, app, "PATCH", "/api/v1/notes/"+note.EditSlug+"/settings", `{"ttl_hours":-1}`).StatusCode; got != 400 {
+		t.Errorf("ttl < 0: status %d, want 400", got)
 	}
 }
 

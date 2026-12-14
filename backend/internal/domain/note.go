@@ -14,18 +14,23 @@ const (
 )
 
 var (
-	ErrNoteNotFound    = errors.New("note not found")
-	ErrNoteExpired     = errors.New("note has expired")
-	ErrInvalidPassword = errors.New("invalid note password")
-	ErrUnauthorized    = errors.New("read-only access cannot modify note")
-	ErrVersionConflict = errors.New("optimistic lock version conflict")
-	ErrTitleTooLong    = errors.New("note title too long")
-	ErrContentTooLarge = errors.New("note content too large")
+	ErrNoteNotFound          = errors.New("note not found")
+	ErrNoteExpired           = errors.New("note has expired")
+	ErrInvalidPassword       = errors.New("invalid note password")
+	ErrInvalidPasswordLength = errors.New("password length must be between 8 and 72 bytes")
+	ErrInvalidTTL            = errors.New("ttl_hours must be 0 or between 1 and 8760")
+	ErrUnauthorized          = errors.New("read-only access cannot modify note")
+	ErrVersionConflict       = errors.New("optimistic lock version conflict")
+	ErrTitleTooLong          = errors.New("note title too long")
+	ErrContentTooLarge       = errors.New("note content too large")
 )
 
 const (
-	MaxTitleRunes   = 255     // sesuai kolom notes.title VARCHAR(255)
-	MaxContentBytes = 1 << 20 // 1 MiB
+	MaxTitleRunes    = 255     // sesuai kolom notes.title VARCHAR(255)
+	MaxContentBytes  = 1 << 20 // 1 MiB
+	MinPasswordBytes = 8
+	MaxPasswordBytes = 72   // batas maksimum bcrypt
+	MaxTTLHours      = 8760 // 1 tahun; mencegah overflow time.Duration & batas TIMESTAMP 2038
 )
 
 // ValidateNoteInput memeriksa batas ukuran judul dan isi sebelum diterima ke RAM atau DB.
