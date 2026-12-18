@@ -244,3 +244,122 @@ func TestRoom_ExpiryTimerMarksExpiredAndEvicts(t *testing.T) {
 		return room.IsExpired() && !hub.HasRoom(note.ID)
 	}, "timer kedaluwarsa tidak menandai room expired atau tidak mengevict room kosong")
 }
+
+func TestRoom_TryRegisterLimitAndDefaults(t *testing.T) {
+	repo := testutil.NewMemRepo()
+	uc := usecase.NewNoteUsecase(repo)
+	note, _ := uc.CreateNote(context.Background())
+
+	// Pastikan NewHub memakai nilai default tanpa panic dan menghitung RoomCount.
+	hub := ws.NewHub(uc)
+	room := hub.GetOrCreateRoom(note)
+	if hub.RoomCount() != 1 {
+		t.Fatalf("RoomCount = %d, want 1", hub.RoomCount())
+	}
+
+	c1 := &ws.Client{AccessMode: domain.AccessModeEdit, Send: make(chan []byte, 8)}
+	c2 := &ws.Client{AccessMode: domain.AccessModeView, Send: make(chan []byte, 8)}
+	if !room.TryRegister(c1, 1) {
+		t.Fatal("klien pertama seharusnya diterima")
+	}
+	if room.TryRegister(c2, 1) {
+		t.Fatal("klien kedua melebihi batas room seharusnya ditolak")
+	}
+
+	// SetExpiresAt(nil) membersihkan kedaluwarsa, dan OnSettingsChanged(passwordChanged=true) aman dipanggil.
+	future := time.Now().Add(time.Hour)
+	hub.OnSettingsChanged(note.ID, false, &future)
+	hub.OnSettingsChanged(note.ID, true, nil)
+	if room.IsExpired() {
+		t.Fatal("room dengan expiresAt=nil tidak boleh expired")
+	}
+
+	room.Unregister(c1)
+	if hub.RoomCount() != 0 {
+		t.Fatalf("RoomCount setelah kosong = %d, want 0", hub.RoomCount())
+	}
+}
+
+func TestRoom_TerminalFlushErrorAndRetryExhaustion(t *testing.T) {
+	t.Run("terminal ErrNoteNotFound evicts room immediately", func(t *testing.T) {
+		repo := testutil.NewMemRepo()
+		uc := usecase.NewNoteUsecase(repo)
+		note, _ := uc.CreateNote(context.Background())
+
+		hub := ws.NewHubWithConfig(uc, fastHubConfig())
+		room := hub.GetOrCreateRoom(note)
+		c := &ws.Client{AccessMode: domain.AccessModeEdit, Send: make(chan []byte, 8)}
+		room.Register(c)
+
+		// Hapus catatan langsung dari repo (simulasi dihapus worker cleanup).
+		delete(repo.Notes, note.ID)
+		room.HandleUpdate(c, "t", "deleted", "s1")
+		room.Unregister(c)
+
+		if hub.HasRoom(note.ID) {
+			t.Fatal("room untuk catatan yang sudah hilang harus langsung dieviksi")
+		}
+	})
+
+	t.Run("retry exhaustion stops holding room after max retries", func(t *testing.T) {
+		base := testutil.NewMemRepo()
+		repo := &flakyRepo{
+			MemRepo:       base,
+			failRemaining: 10,
+			failErr:       errors.New("persistent outage"),
+		}
+		uc := usecase.NewNoteUsecase(repo)
+		note, _ := uc.CreateNote(context.Background())
+
+		cfg := fastHubConfig()
+		cfg.MaxFlushRetries = 2
+		cfg.RetryBaseDelay = 10 * time.Millisecond
+		hub := ws.NewHubWithConfig(uc, cfg)
+		room := hub.GetOrCreateRoom(note)
+		c := &ws.Client{AccessMode: domain.AccessModeEdit, Send: make(chan []byte, 8)}
+		room.Register(c)
+		room.HandleUpdate(c, "t", "fail-forever", "s1")
+		room.Unregister(c)
+
+		waitUntil(t, time.Second, func() bool {
+			return !hub.HasRoom(note.ID)
+		}, "room harus dieviksi setelah batas darurat maxFlushRetries tercapai")
+	})
+}
+
+func TestRoom_DebounceFlushAndBroadcastToOtherClient(t *testing.T) {
+	repo := testutil.NewMemRepo()
+	uc := usecase.NewNoteUsecase(repo)
+	note, _ := uc.CreateNote(context.Background())
+
+	hub := ws.NewHubWithConfig(uc, fastHubConfig())
+	room := hub.GetOrCreateRoom(note)
+	sender := &ws.Client{AccessMode: domain.AccessModeEdit, Send: make(chan []byte, 16)}
+	peer := &ws.Client{AccessMode: domain.AccessModeView, Send: make(chan []byte, 16)}
+	room.Register(sender)
+	room.Register(peer)
+	for len(peer.Send) > 0 {
+		<-peer.Send
+	}
+
+	room.HandleUpdate(sender, "Judul", "Isi Realtime", "sender-a")
+
+	select {
+	case raw := <-peer.Send:
+		var msg ws.WSMessage
+		if err := json.Unmarshal(raw, &msg); err != nil || msg.Type != "CONTENT_BROADCAST" || msg.Payload["content"] != "Isi Realtime" {
+			t.Fatalf("pesan broadcast tidak sesuai: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("peer tidak menerima CONTENT_BROADCAST")
+	}
+
+	// Tunggu debounce timer otomatis menyimpan ke DB.
+	waitUntil(t, time.Second, func() bool {
+		got := repo.ByID(note.ID)
+		return got != nil && got.Content == "Isi Realtime" && !room.IsDirty()
+	}, "debounce timer tidak mem-flush perubahan ke DB")
+
+	room.Unregister(peer)
+	room.Unregister(sender)
+}
