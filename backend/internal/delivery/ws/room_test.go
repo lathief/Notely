@@ -187,3 +187,42 @@ func TestRoom_ReadOnlyClientIgnored(t *testing.T) {
 	}
 	room.Unregister(viewer)
 }
+
+func TestHub_ShutdownFlushesDirtyRoomsAndStopsTimers(t *testing.T) {
+	repo := testutil.NewMemRepo()
+	uc := usecase.NewNoteUsecase(repo)
+	note, err := uc.CreateNote(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Debounce panjang (10 detik) agar tidak sempat ter-flush sebelum Shutdown dipanggil.
+	hub := ws.NewHubWithConfig(uc, ws.HubConfig{
+		DebounceDelay:   10 * time.Second,
+		RetryBaseDelay:  15 * time.Millisecond,
+		MaxFlushRetries: 3,
+		FlushTimeout:    time.Second,
+	})
+	room := hub.GetOrCreateRoom(note)
+	client := &ws.Client{AccessMode: domain.AccessModeEdit, Send: make(chan []byte, 32)}
+	room.Register(client)
+
+	room.HandleUpdate(client, "Before SIGTERM", "UNFLUSHED-EDIT", "s1")
+	if !room.IsDirty() {
+		t.Fatal("room harus dirty sebelum shutdown")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := hub.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown gagal: %v", err)
+	}
+
+	got := repo.ByID(note.ID)
+	if got.Content != "UNFLUSHED-EDIT" || got.Title != "Before SIGTERM" {
+		t.Fatalf("Shutdown gagal mem-flush ketikan tertunda: %+v", got)
+	}
+	if room.IsDirty() {
+		t.Fatal("room seharusnya sudah bersih setelah shutdown flush")
+	}
+}

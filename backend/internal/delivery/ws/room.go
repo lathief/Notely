@@ -315,7 +315,28 @@ func (r *Room) DisconnectAll(closeCode int, reason string) {
 	}
 }
 
+// StopTimers menghentikan timer debounce dan retry flush yang tertunda (dipakai saat shutdown).
+func (r *Room) StopTimers() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.flushTimer != nil {
+		r.flushTimer.Stop()
+		r.flushTimer = nil
+	}
+	if r.retryTimer != nil {
+		r.retryTimer.Stop()
+		r.retryTimer = nil
+	}
+	r.retryActive = false
+}
+
 func (r *Room) FlushToDB() error {
+	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.FlushTimeout)
+	defer cancel()
+	return r.FlushToDBWithContext(ctx)
+}
+
+func (r *Room) FlushToDBWithContext(ctx context.Context) error {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
 
@@ -329,9 +350,6 @@ func (r *Room) FlushToDB() error {
 	ver := r.version
 	snapGen := r.dirtyGen
 	r.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.FlushTimeout)
-	defer cancel()
 
 	newVer, err := r.session.SaveWithRebase(ctx, r.noteID, title, content, ver)
 	if err != nil {

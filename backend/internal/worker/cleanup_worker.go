@@ -18,7 +18,10 @@ func StartCleanupWorker(ctx context.Context, repo domain.NoteRepository, interva
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if deleted, err := repo.DeleteExpired(context.Background()); err != nil {
+			deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			deleted, err := repo.DeleteExpired(deleteCtx)
+			cancel()
+			if err != nil {
 				slog.Error("gagal menghapus catatan kedaluwarsa", "err", err)
 			} else if deleted > 0 {
 				slog.Info("menghapus catatan kedaluwarsa", "count", deleted)

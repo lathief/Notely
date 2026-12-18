@@ -1,11 +1,14 @@
 package ws
 
 import (
+	"context"
 	"sync"
 	"time"
 
 	"notely/internal/domain"
 	"notely/internal/usecase"
+
+	"github.com/gofiber/contrib/websocket"
 )
 
 const (
@@ -118,6 +121,27 @@ func (h *Hub) OnSettingsChanged(noteID string, passwordChanged bool, expiresAt *
 	}
 	room.SetExpiresAt(expiresAt)
 	if passwordChanged {
-		room.DisconnectAll(1008, "password changed")
+		room.DisconnectAll(websocket.ClosePolicyViolation, "password changed")
 	}
+}
+
+// Shutdown menghentikan seluruh timer debounce/retry, mem-flush semua room kotor ke database,
+// dan menutup koneksi WebSocket aktif dengan close code 1001 (Going Away).
+func (h *Hub) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	rooms := make([]*Room, 0, len(h.rooms))
+	for _, r := range h.rooms {
+		rooms = append(rooms, r)
+	}
+	h.mu.Unlock()
+
+	var firstErr error
+	for _, r := range rooms {
+		r.StopTimers()
+		if err := r.FlushToDBWithContext(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		r.DisconnectAll(websocket.CloseGoingAway, "server shutting down")
+	}
+	return firstErr
 }
