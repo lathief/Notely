@@ -342,7 +342,7 @@ func TestWebSocketOriginCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("origin sama harus lolos: %v", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 }
 
 func TestWebSocketClosesOnOversizedPayload(t *testing.T) {
@@ -363,7 +363,7 @@ func TestWebSocketClosesOnOversizedPayload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			if _, _, err := conn.ReadMessage(); err != nil { // INIT_STATE
 				t.Fatal(err)
 			}

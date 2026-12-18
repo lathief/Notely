@@ -143,7 +143,7 @@ func TestRoom_ExternalHTTPSave_SyncsVersionAndBroadcasts(t *testing.T) {
 
 	var gotBroadcast, gotSaved bool
 	deadline := time.After(time.Second)
-	for !(gotBroadcast && gotSaved) {
+	for !gotBroadcast || !gotSaved {
 		select {
 		case raw := <-client.Send:
 			var msg ws.WSMessage

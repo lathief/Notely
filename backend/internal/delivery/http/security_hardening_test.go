@@ -80,7 +80,7 @@ func TestWebSocketSubprotocolAuthAndPasswordChangeRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial dengan Sec-WebSocket-Protocol gagal: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if _, _, err := conn.ReadMessage(); err != nil { // INIT_STATE
 		t.Fatalf("gagal membaca INIT_STATE: %v", err)
@@ -103,7 +103,7 @@ func TestWebSocketSubprotocolAuthAndPasswordChangeRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial ulang gagal di handshake: %v", err)
 	}
-	defer staleConn.Close()
+	defer func() { _ = staleConn.Close() }()
 	_ = staleConn.SetReadDeadline(time.Now().Add(time.Second))
 	if _, _, err := staleConn.ReadMessage(); err == nil {
 		t.Fatal("token lama seharusnya ditolak setelah password diganti")
@@ -121,7 +121,7 @@ func TestWebSocketSubprotocolAuthAndPasswordChangeRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial AUTH gagal: %v", err)
 	}
-	defer authConn.Close()
+	defer func() { _ = authConn.Close() }()
 	authPayload, _ := json.Marshal(map[string]any{"type": "AUTH", "payload": map[string]any{"token": verified2.WSToken}})
 	if err := authConn.WriteMessage(websocket.TextMessage, authPayload); err != nil {
 		t.Fatal(err)
@@ -145,20 +145,20 @@ func TestWebSocketDoSGuards_RateLimitAndConnLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c1.Close()
+	defer func() { _ = c1.Close() }()
 	_, _, _ = c1.ReadMessage() // INIT_STATE
 
 	c2, _, err := dial(t, addr, note.EditSlug, "http://"+addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c2.Close()
+	defer func() { _ = c2.Close() }()
 	_, _, _ = c2.ReadMessage() // INIT_STATE
 
 	// Koneksi ke-3 dari IP yang sama harus ditutup segera (melebihi MaxWSConnsPerIP=2).
 	c3, _, err := dial(t, addr, note.EditSlug, "http://"+addr)
 	if err == nil {
-		defer c3.Close()
+		defer func() { _ = c3.Close() }()
 		_ = c3.SetReadDeadline(time.Now().Add(time.Second))
 		if _, _, readErr := c3.ReadMessage(); readErr == nil {
 			t.Fatal("koneksi WS ke-3 melebihi MaxWSConnsPerIP seharusnya ditutup")
