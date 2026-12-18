@@ -1,6 +1,6 @@
 module notely
 
-go 1.26.8
+go 1.26.12
 
 require (
 	github.com/fasthttp/websocket v1.5.8
