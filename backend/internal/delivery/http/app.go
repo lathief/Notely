@@ -47,6 +47,7 @@ func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub
 		BodyLimit:             maxBodyBytes,
 		ProxyHeader:           opts.ProxyHeader,
 		DisableStartupMessage: true,
+		ErrorHandler:          appErrorHandler,
 	})
 	app.Use(accessLog)
 	// Frontend dilayani same-origin (nginx/Vite proxy), jadi CORS hanya aktif untuk origin yang didaftarkan.
@@ -92,8 +93,11 @@ func accessLog(c *fiber.Ctx) error {
 	status := c.Response().StatusCode()
 	if err != nil { // error handler Fiber baru menulis status setelah middleware selesai
 		status = fiber.StatusInternalServerError
+		var ae *apiError
 		var fe *fiber.Error
-		if errors.As(err, &fe) {
+		if errors.As(err, &ae) {
+			status = ae.Status
+		} else if errors.As(err, &fe) {
 			status = fe.Code
 		}
 	}
@@ -114,7 +118,7 @@ func rateLimit(max int, key func(*fiber.Ctx) string) fiber.Handler {
 		KeyGenerator: key,
 		LimitReached: func(c *fiber.Ctx) error {
 			c.Set(fiber.HeaderRetryAfter, "60")
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "Terlalu banyak permintaan, coba lagi nanti"})
+			return writeError(c, fiber.StatusTooManyRequests, "RATE_LIMITED", "Terlalu banyak permintaan, coba lagi nanti")
 		},
 	})
 }
@@ -136,5 +140,5 @@ func originAllowed(origin, host string, allowed []string) bool {
 
 func internalError(c *fiber.Ctx, err error) error {
 	slog.Error("internal error", "path", c.Path(), "err", err)
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Terjadi kesalahan pada server"})
+	return writeError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "Terjadi kesalahan pada server")
 }

@@ -24,14 +24,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', 'X-Device-ID': getDeviceId(), ...(init?.headers ?? {}) },
   });
   const text = await res.text();
-  let body: { error?: string } = {};
+  let body: { error?: string | { code?: string; message?: string } } = {};
   try {
     body = text ? JSON.parse(text) : {};
   } catch {
     /* body bukan JSON, pakai pesan bawaan di bawah */
   }
   if (!res.ok) {
-    throw new ApiError(body.error ?? STATUS_MESSAGE[res.status] ?? 'Terjadi kesalahan pada server', res.status);
+    const errMsg = typeof body.error === 'string' ? body.error : body.error?.message;
+    throw new ApiError(errMsg ?? STATUS_MESSAGE[res.status] ?? 'Terjadi kesalahan pada server', res.status);
   }
   return body as T;
 }

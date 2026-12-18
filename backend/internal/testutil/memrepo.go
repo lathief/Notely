@@ -36,6 +36,19 @@ func (r *MemRepo) ByID(id string) *domain.Note {
 	return nil
 }
 
+func (r *MemRepo) FindByID(_ context.Context, id string) (*domain.Note, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n, ok := r.Notes[id]
+	if !ok {
+		return nil, domain.ErrNoteNotFound
+	}
+	c := *n
+	c.IsProtected = c.PasswordHash != nil && *c.PasswordHash != ""
+	c.AccessMode = domain.AccessModeEdit
+	return &c, nil
+}
+
 func (r *MemRepo) FindBySlug(_ context.Context, slug string) (*domain.Note, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

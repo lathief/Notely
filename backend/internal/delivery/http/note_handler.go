@@ -17,6 +17,7 @@ import (
 
 type NoteHandler struct {
 	uc      *usecase.NoteUsecase
+	session *usecase.NoteSessionService
 	devices *usecase.DeviceUsecase
 	hub     *ws.Hub
 	signer  *wstoken.Signer
@@ -38,7 +39,13 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.De
 	if signer == nil {
 		signer = wstoken.NewSigner(10 * time.Minute)
 	}
-	h := &NoteHandler{uc: uc, devices: devices, hub: hub, signer: signer}
+	var session *usecase.NoteSessionService
+	if hub != nil {
+		session = hub.SessionService()
+	} else {
+		session = usecase.NewNoteSessionService(uc)
+	}
+	h := &NoteHandler{uc: uc, session: session, devices: devices, hub: hub, signer: signer}
 
 	api := app.Group("/api/v1/notes")
 	createLimit := opts.CreateLimitPerMinute
@@ -83,10 +90,10 @@ func (h *NoteHandler) GetNote(c *fiber.Ctx) error {
 	note, err := h.uc.GetBySlug(c.Context(), slug)
 	if err != nil {
 		if errors.Is(err, domain.ErrNoteNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ditemukan"})
+			return writeError(c, fiber.StatusNotFound, "NOTE_NOT_FOUND", "Catatan tidak ditemukan")
 		}
 		if errors.Is(err, domain.ErrNoteExpired) {
-			return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Catatan sudah kedaluwarsa"})
+			return writeError(c, fiber.StatusGone, "NOTE_EXPIRED", "Catatan sudah kedaluwarsa")
 		}
 		return internalError(c, err)
 	}
@@ -107,17 +114,23 @@ func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 		Password string `json:"password"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_PAYLOAD", "Payload tidak valid")
 	}
 
 	ok, err := h.uc.VerifyPassword(c.Context(), slug, req.Password)
 	if err != nil || !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Password salah"})
+		if err != nil && !errors.Is(err, domain.ErrNoteNotFound) && !errors.Is(err, domain.ErrNoteExpired) {
+			return internalError(c, err)
+		}
+		return writeError(c, fiber.StatusUnauthorized, "INVALID_PASSWORD", "Password salah")
 	}
 
 	note, err := h.uc.GetBySlug(c.Context(), slug)
 	if err != nil || note == nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ditemukan"})
+		if err != nil && !errors.Is(err, domain.ErrNoteNotFound) && !errors.Is(err, domain.ErrNoteExpired) {
+			return internalError(c, err)
+		}
+		return writeError(c, fiber.StatusNotFound, "NOTE_NOT_FOUND", "Catatan tidak ditemukan")
 	}
 	h.touch(c, note)
 	if note.IsProtected {
@@ -132,8 +145,17 @@ func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 func (h *NoteHandler) UpdateNoteHTTP(c *fiber.Ctx) error {
 	editSlug := c.Params("edit_slug")
 	note, err := h.uc.GetBySlug(c.Context(), editSlug)
-	if err != nil || note.AccessMode != domain.AccessModeEdit {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Akses ditolak"})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoteNotFound) {
+			return writeError(c, fiber.StatusNotFound, "NOTE_NOT_FOUND", "Catatan tidak ditemukan")
+		}
+		if errors.Is(err, domain.ErrNoteExpired) {
+			return writeError(c, fiber.StatusGone, "NOTE_EXPIRED", "Catatan sudah kedaluwarsa")
+		}
+		return internalError(c, err)
+	}
+	if note.AccessMode != domain.AccessModeEdit {
+		return writeError(c, fiber.StatusForbidden, "FORBIDDEN", "Akses ditolak")
 	}
 
 	var req struct {
@@ -142,16 +164,16 @@ func (h *NoteHandler) UpdateNoteHTTP(c *fiber.Ctx) error {
 		Version uint   `json:"version"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_PAYLOAD", "Payload tidak valid")
 	}
 
-	newVer, err := h.uc.SaveContent(c.Context(), note.ID, req.Title, req.Content, req.Version)
+	newVer, err := h.session.SaveFromHTTP(c.Context(), note.ID, req.Title, req.Content, req.Version)
 	if err != nil {
 		if errors.Is(err, domain.ErrVersionConflict) {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Konflik versi, silakan muat ulang"})
+			return writeError(c, fiber.StatusConflict, "VERSION_CONFLICT", "Konflik versi, silakan muat ulang")
 		}
 		if errors.Is(err, domain.ErrTitleTooLong) || errors.Is(err, domain.ErrContentTooLarge) {
-			return c.Status(fiber.StatusRequestEntityTooLarge).JSON(fiber.Map{"error": "Judul atau isi catatan melebihi batas"})
+			return writeError(c, fiber.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Judul atau isi catatan melebihi batas")
 		}
 		return internalError(c, err)
 	}
@@ -167,7 +189,7 @@ func (h *NoteHandler) UpdateSettings(c *fiber.Ctx) error {
 		ExpiresInHours *int `json:"expires_in_hours"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_PAYLOAD", "Payload tidak valid")
 	}
 
 	ttl := req.TTLHours
@@ -178,15 +200,15 @@ func (h *NoteHandler) UpdateSettings(c *fiber.Ctx) error {
 	if err := h.uc.UpdateSettings(c.Context(), editSlug, req.Password, ttl); err != nil {
 		switch {
 		case errors.Is(err, domain.ErrNoteNotFound):
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ditemukan"})
+			return writeError(c, fiber.StatusNotFound, "NOTE_NOT_FOUND", "Catatan tidak ditemukan")
 		case errors.Is(err, domain.ErrNoteExpired):
-			return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Catatan sudah kedaluwarsa"})
+			return writeError(c, fiber.StatusGone, "NOTE_EXPIRED", "Catatan sudah kedaluwarsa")
 		case errors.Is(err, domain.ErrUnauthorized):
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Akses ditolak"})
+			return writeError(c, fiber.StatusForbidden, "FORBIDDEN", "Akses ditolak")
 		case errors.Is(err, domain.ErrInvalidPasswordLength):
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Password harus 8 hingga 72 byte"})
+			return writeError(c, fiber.StatusBadRequest, "INVALID_PASSWORD_LENGTH", "Password harus 8 hingga 72 byte")
 		case errors.Is(err, domain.ErrInvalidTTL):
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ttl_hours harus 0 atau antara 1 hingga 8760 jam"})
+			return writeError(c, fiber.StatusBadRequest, "INVALID_TTL", "ttl_hours harus 0 atau antara 1 hingga 8760 jam")
 		}
 		return internalError(c, err)
 	}

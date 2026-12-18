@@ -189,10 +189,15 @@ func TestSearchRejectsTooShortQuery(t *testing.T) {
 	e := newEnv(t, httpd.Options{})
 	for _, q := range []string{"a", "%2B-%22", "x+y"} {
 		resp := doAs(t, e.app, testDevice, "GET", "/api/v1/devices/me/notes?q="+q, "")
-		var body struct{ Error string }
+		var body struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
 		_ = json.NewDecoder(resp.Body).Decode(&body)
-		if resp.StatusCode != 400 || !strings.Contains(body.Error, "minimal 2") {
-			t.Errorf("q=%q: status %d error %q, want 400 'minimal 2'", q, resp.StatusCode, body.Error)
+		if resp.StatusCode != 400 || body.Error.Code != "QUERY_TOO_SHORT" || !strings.Contains(body.Error.Message, "minimal 2") {
+			t.Errorf("q=%q: status %d error %+v, want 400 'minimal 2'", q, resp.StatusCode, body.Error)
 		}
 	}
 	// q kosong = daftar biasa
@@ -242,9 +247,14 @@ func TestDeviceUsecaseErrorsAreGeneric(t *testing.T) {
 	app := httpd.NewApp(uc, usecase.NewDeviceUsecase(failing), nil, httpd.Options{})
 
 	resp := doAs(t, app, testDevice, "GET", "/api/v1/devices/me/notes", "")
-	var body struct{ Error string }
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
 	_ = json.NewDecoder(resp.Body).Decode(&body)
-	if resp.StatusCode != 500 || body.Error != "Terjadi kesalahan pada server" {
-		t.Fatalf("status %d body %q", resp.StatusCode, body.Error)
+	if resp.StatusCode != 500 || body.Error.Code != "INTERNAL_ERROR" || body.Error.Message != "Terjadi kesalahan pada server" {
+		t.Fatalf("status %d body %+v", resp.StatusCode, body.Error)
 	}
 }
