@@ -47,6 +47,7 @@ type Room struct {
 	retryActive bool
 	flushTimer  *time.Timer
 	retryTimer  *time.Timer
+	expiryTimer *time.Timer
 	mu          sync.Mutex
 	flushMu     sync.Mutex // menserialisasi FlushToDB agar tidak balapan antar-timer dan Unregister
 	session     *usecase.NoteSessionService
@@ -60,7 +61,7 @@ func newRoom(note *domain.Note, session *usecase.NoteSessionService, cfg HubConf
 		t := *note.ExpiresAt
 		exp = &t
 	}
-	return &Room{
+	r := &Room{
 		noteID:      note.ID,
 		title:       note.Title,
 		content:     note.Content,
@@ -71,6 +72,8 @@ func newRoom(note *domain.Note, session *usecase.NoteSessionService, cfg HubConf
 		cfg:         cfg,
 		onEmptyRoom: onEmpty,
 	}
+	r.resetExpiryTimerLocked()
+	return r
 }
 
 func (r *Room) Register(c *Client) {
@@ -111,9 +114,15 @@ func (r *Room) Unregister(c *Client) {
 		c.closeSend()
 	}
 	remaining := len(r.clients)
-	if remaining == 0 && r.flushTimer != nil {
-		r.flushTimer.Stop()
-		r.flushTimer = nil
+	if remaining == 0 {
+		if r.flushTimer != nil {
+			r.flushTimer.Stop()
+			r.flushTimer = nil
+		}
+		if r.expiryTimer != nil {
+			r.expiryTimer.Stop()
+			r.expiryTimer = nil
+		}
 	}
 	r.mu.Unlock()
 
@@ -282,13 +291,54 @@ func (r *Room) ApplyExternalSave(title, content string, version uint) {
 
 func (r *Room) SetExpiresAt(expiresAt *time.Time) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if expiresAt == nil {
 		r.expiresAt = nil
+	} else {
+		t := *expiresAt
+		r.expiresAt = &t
+	}
+	r.resetExpiryTimerLocked()
+	r.mu.Unlock()
+}
+
+func (r *Room) resetExpiryTimerLocked() {
+	if r.expiryTimer != nil {
+		r.expiryTimer.Stop()
+		r.expiryTimer = nil
+	}
+	if r.expiresAt == nil {
 		return
 	}
-	t := *expiresAt
-	r.expiresAt = &t
+	wait := time.Until(*r.expiresAt)
+	if wait < 0 {
+		wait = 0
+	}
+	r.expiryTimer = time.AfterFunc(wait, r.handleExpired)
+}
+
+func (r *Room) handleExpired() {
+	r.mu.Lock()
+	if r.expiresAt == nil || !time.Now().After(*r.expiresAt) {
+		r.mu.Unlock()
+		return
+	}
+	r.isDirty = false
+	r.retryActive = false
+	if r.flushTimer != nil {
+		r.flushTimer.Stop()
+		r.flushTimer = nil
+	}
+	if r.retryTimer != nil {
+		r.retryTimer.Stop()
+		r.retryTimer = nil
+	}
+	r.expiryTimer = nil
+	r.mu.Unlock()
+
+	r.DisconnectAll(websocket.CloseGoingAway, "note expired")
+	if r.onEmptyRoom != nil && r.CanEvict() {
+		r.onEmptyRoom(r)
+	}
 }
 
 func (r *Room) IsExpired() bool {
@@ -326,6 +376,10 @@ func (r *Room) StopTimers() {
 	if r.retryTimer != nil {
 		r.retryTimer.Stop()
 		r.retryTimer = nil
+	}
+	if r.expiryTimer != nil {
+		r.expiryTimer.Stop()
+		r.expiryTimer = nil
 	}
 	r.retryActive = false
 }

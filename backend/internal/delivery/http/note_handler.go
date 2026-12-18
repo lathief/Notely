@@ -212,8 +212,16 @@ func (h *NoteHandler) UpdateSettings(c *fiber.Ctx) error {
 		}
 		return internalError(c, err)
 	}
+	if updated, err := h.uc.GetBySlug(c.Context(), editSlug); err == nil {
+		h.session.NotifySettingsChanged(updated.ID, req.Password != nil, updated.ExpiresAt)
+	}
 	return c.JSON(fiber.Map{"status": "SETTINGS_UPDATED"})
 }
+
+const (
+	wsPingInterval = 25 * time.Second
+	wsReadTimeout  = 60 * time.Second
+)
 
 func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 	slug := conn.Params("slug")
@@ -243,15 +251,28 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 
 	room.Register(client)
 
-	// Writer goroutine. Handler baru boleh return setelah writer selesai, karena conn
-	// dikembalikan ke pool oleh fiber begitu handler return.
+	// Writer goroutine + heartbeat ping tiap 25 detik agar koneksi baca-saja tidak diputus.
+	// Handler baru boleh return setelah writer selesai, karena conn dikembalikan ke pool oleh Fiber.
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		for msg := range client.Send {
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-				break
+		pingTicker := time.NewTicker(wsPingInterval)
+		defer pingTicker.Stop()
+		for {
+			select {
+			case msg, ok := <-client.Send:
+				if !ok {
+					return
+				}
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+					return
+				}
+			case <-pingTicker.C:
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+					return
+				}
 			}
 		}
 	}()
@@ -260,10 +281,10 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		<-writerDone
 	}()
 
-	// Keep-alive: bila tidak ada pesan selama 60 detik, koneksi dianggap mati
-	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	// Keep-alive: bila tidak ada pesan/pong selama 60 detik, koneksi dianggap mati
+	_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 	})
 
 	// Reader loop
@@ -272,7 +293,11 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		if err := conn.ReadJSON(&incoming); err != nil {
 			break
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
+		if room.IsExpired() {
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "note expired"), time.Now().Add(time.Second))
+			return
+		}
 		if incoming.Type == "CONTENT_UPDATE" {
 			title, _ := incoming.Payload["title"].(string)
 			content, _ := incoming.Payload["content"].(string)

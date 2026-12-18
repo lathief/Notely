@@ -31,38 +31,67 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
   const socketRef = useRef<WebSocket | null>(null);
   const debounceRef = useRef<number | null>(null);
   const pendingRef = useRef<{ title: string; content: string } | null>(null);
+  const queuedOfflineRef = useRef<boolean>(false);
   const stateRef = useRef({ title: '', content: '' });
 
   stateRef.current = { title, content };
 
-  const handleMessage = useCallback((msg: WSMessage) => {
-    switch (msg.type) {
-      case 'INIT_STATE': {
-        const p = msg.payload as { title?: string; content?: string; active_users?: number };
-        setTitle(p.title ?? '');
-        setContent(p.content ?? '');
-        setActiveUsers(p.active_users ?? 1);
-        setSyncStatus('SAVED');
-        break;
-      }
-      case 'CONTENT_BROADCAST': {
-        const p = msg.payload as { title?: string; content?: string; sender_id?: string };
-        if (p.sender_id !== senderIdRef.current) {
+  const flushPending = useCallback(() => {
+    const socket = socketRef.current;
+    const payload = pendingRef.current;
+    if (!payload || !socket || socket.readyState !== WebSocket.OPEN) {
+      if (payload) queuedOfflineRef.current = true;
+      return false;
+    }
+    socket.send(
+      JSON.stringify({
+        type: 'CONTENT_UPDATE',
+        payload: { ...payload, sender_id: senderIdRef.current },
+      }),
+    );
+    pendingRef.current = null;
+    queuedOfflineRef.current = false;
+    return true;
+  }, []);
+
+  const handleMessage = useCallback(
+    (msg: WSMessage) => {
+      switch (msg.type) {
+        case 'INIT_STATE': {
+          const p = msg.payload as { title?: string; content?: string; active_users?: number };
+          setActiveUsers(p.active_users ?? 1);
+          // Jika ada ketikan lokal yang tertahan saat koneksi putus/reconnect, jangan timpa dengan INIT_STATE lama;
+          // segera kirimkan antrean lokal ke server setelah socket aktif kembali.
+          if (accessMode === 'EDIT' && queuedOfflineRef.current && pendingRef.current) {
+            setSyncStatus('SYNCING');
+            flushPending();
+            break;
+          }
           setTitle(p.title ?? '');
           setContent(p.content ?? '');
+          setSyncStatus('SAVED');
+          break;
         }
-        break;
+        case 'CONTENT_BROADCAST': {
+          const p = msg.payload as { title?: string; content?: string; sender_id?: string };
+          if (p.sender_id !== senderIdRef.current) {
+            setTitle(p.title ?? '');
+            setContent(p.content ?? '');
+          }
+          break;
+        }
+        case 'PRESENCE_UPDATE': {
+          const p = msg.payload as { active_users?: number };
+          setActiveUsers(p.active_users ?? 0);
+          break;
+        }
+        case 'SYNC_SAVED':
+          setSyncStatus('SAVED');
+          break;
       }
-      case 'PRESENCE_UPDATE': {
-        const p = msg.payload as { active_users?: number };
-        setActiveUsers(p.active_users ?? 0);
-        break;
-      }
-      case 'SYNC_SAVED':
-        setSyncStatus('SAVED');
-        break;
-    }
-  }, []);
+    },
+    [accessMode, flushPending],
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -135,21 +164,19 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
     (next: { title: string; content: string }) => {
       if (accessMode !== 'EDIT') return;
       pendingRef.current = next;
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        queuedOfflineRef.current = true;
+        setSyncStatus('OFFLINE');
+        return;
+      }
       setSyncStatus('SYNCING');
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
       debounceRef.current = window.setTimeout(() => {
-        const socket = socketRef.current;
-        const payload = pendingRef.current;
-        if (!payload || !socket || socket.readyState !== WebSocket.OPEN) return;
-        socket.send(
-          JSON.stringify({
-            type: 'CONTENT_UPDATE',
-            payload: { ...payload, sender_id: senderIdRef.current },
-          }),
-        );
+        flushPending();
       }, 300);
     },
-    [accessMode],
+    [accessMode, flushPending],
   );
 
   // Semua perubahan lokal lewat sini. Perubahan yang melewati batas server ditolak di klien,

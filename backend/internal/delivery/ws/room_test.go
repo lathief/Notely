@@ -226,3 +226,21 @@ func TestHub_ShutdownFlushesDirtyRoomsAndStopsTimers(t *testing.T) {
 		t.Fatal("room seharusnya sudah bersih setelah shutdown flush")
 	}
 }
+
+func TestRoom_ExpiryTimerMarksExpiredAndEvicts(t *testing.T) {
+	repo := testutil.NewMemRepo()
+	uc := usecase.NewNoteUsecase(repo)
+	note, err := uc.CreateNote(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hub := ws.NewHubWithConfig(uc, fastHubConfig())
+	room := hub.GetOrCreateRoom(note)
+	exp := time.Now().Add(40 * time.Millisecond)
+	hub.OnSettingsChanged(note.ID, false, &exp)
+
+	waitUntil(t, time.Second, func() bool {
+		return room.IsExpired() && !hub.HasRoom(note.ID)
+	}, "timer kedaluwarsa tidak menandai room expired atau tidak mengevict room kosong")
+}
