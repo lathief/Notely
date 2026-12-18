@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -68,13 +69,31 @@ func NewSigner(ttl time.Duration) *Signer {
 	return s
 }
 
+// PasswordVersion menurunkan sidik jari pendek (12 hex SHA-256) dari hash password catatan
+// agar ws_token otomatis tidak berlaku bila password diubah atau dihapus, tanpa membocorkan hash bcrypt.
+func PasswordVersion(passwordHash *string) string {
+	if passwordHash == nil || *passwordHash == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(*passwordHash))
+	return hex.EncodeToString(sum[:6])
+}
+
 func (s *Signer) Sign(noteID string) string {
-	payload := fmt.Sprintf("%s:%d:%d", noteID, time.Now().Add(s.ttl).Unix(), time.Now().UnixNano())
+	return s.SignForVersion(noteID, "")
+}
+
+func (s *Signer) SignForVersion(noteID, pwVersion string) string {
+	payload := fmt.Sprintf("%s:%s:%d:%d", noteID, pwVersion, time.Now().Add(s.ttl).Unix(), time.Now().UnixNano())
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(payload))
 	return encoded + "." + s.mac(encoded)
 }
 
 func (s *Signer) Verify(token, noteID string) bool {
+	return s.VerifyForVersion(token, noteID, "")
+}
+
+func (s *Signer) VerifyForVersion(token, noteID, pwVersion string) bool {
 	encoded, sig, ok := strings.Cut(token, ".")
 	if !ok || encoded == "" || sig == "" {
 		return false
@@ -88,10 +107,10 @@ func (s *Signer) Verify(token, noteID string) bool {
 		return false
 	}
 	parts := strings.Split(string(raw), ":")
-	if len(parts) != 3 || parts[0] != noteID {
+	if len(parts) != 4 || parts[0] != noteID || parts[1] != pwVersion {
 		return false
 	}
-	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	exp, err := strconv.ParseInt(parts[2], 10, 64)
 	if err != nil || time.Now().Unix() > exp {
 		return false
 	}

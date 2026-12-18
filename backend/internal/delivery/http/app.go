@@ -21,9 +21,14 @@ const (
 	// Batas body = isi maksimum + ruang untuk escape JSON dan field lain.
 	maxBodyBytes = 2*domain.MaxContentBytes + 4096
 
-	defaultCreatePerMinute = 10
-	verifyPerMinute        = 10
-	defaultAPIPerMinute    = 60
+	defaultCreatePerMinute   = 10
+	verifyPerMinute          = 10
+	defaultAPIReadPerMinute  = 120
+	defaultAPIWritePerMinute = 30
+	defaultMaxWSPerIP        = 20
+	defaultMaxWSPerRoom      = 50
+	defaultWSMsgRatePerSec   = 10
+	defaultWSMsgBurst        = 20
 )
 
 type Options struct {
@@ -32,10 +37,26 @@ type Options struct {
 	AllowedOrigins []string
 	// ProxyHeader: header IP klien dari reverse proxy tepercaya (contoh: X-Real-IP), kosong = pakai IP koneksi.
 	ProxyHeader string
+	// TrustedProxies: daftar IP/CIDR proxy yang dipercaya bila ProxyHeader dipakai.
+	TrustedProxies []string
 	// CreateLimitPerMinute: batas POST /notes per IP per menit. 0 = default (10).
 	CreateLimitPerMinute int
-	// APILimitPerMinute: batas semua /api/v1/notes/* per IP per menit. 0 = default (60).
+	// APILimitPerMinute: override gabungan untuk read & write /api/v1/notes/* (kompatibel E2E/lama). 0 = pakai default terpisah.
 	APILimitPerMinute int
+	// APIReadLimitPerMinute: batas GET/HEAD /api/v1/notes/* per IP per menit. 0 = default (120, atau APILimitPerMinute).
+	APIReadLimitPerMinute int
+	// APIWriteLimitPerMinute: batas POST/PUT/PATCH/DELETE /api/v1/notes/* per IP per menit. 0 = default (30, atau APILimitPerMinute).
+	APIWriteLimitPerMinute int
+	// MaxWSConnsPerIP: batas koneksi WS aktif per IP. 0 = default (20).
+	MaxWSConnsPerIP int
+	// MaxWSConnsPerRoom: batas klien WS aktif per room. 0 = default (50).
+	MaxWSConnsPerRoom int
+	// WSMsgRatePerSec / WSMsgBurst: batas pesan WS per koneksi (token bucket). 0 = default (10/detik, burst 20).
+	WSMsgRatePerSec int
+	WSMsgBurst      int
+	// VerifyLockoutThreshold / VerifyLockoutBase: konfigurasi exponential lockout /verify per slug.
+	VerifyLockoutThreshold int
+	VerifyLockoutBase      time.Duration
 	// WSSigner: penanda tangan token WebSocket. Nil = buat baru dari env (mode dev/test).
 	WSSigner *wstoken.Signer
 }
@@ -43,22 +64,47 @@ type Options struct {
 // NewApp merakit aplikasi Fiber lengkap dengan middleware dan route.
 func NewApp(uc *usecase.NoteUsecase, devices *usecase.DeviceUsecase, hub *ws.Hub, opts Options) *fiber.App {
 	app := fiber.New(fiber.Config{
-		AppName:               "Notely API v1",
-		BodyLimit:             maxBodyBytes,
-		ProxyHeader:           opts.ProxyHeader,
-		DisableStartupMessage: true,
-		ErrorHandler:          appErrorHandler,
+		AppName:                 "Notely API v1",
+		BodyLimit:               maxBodyBytes,
+		ProxyHeader:             opts.ProxyHeader,
+		EnableTrustedProxyCheck: len(opts.TrustedProxies) > 0,
+		TrustedProxies:          opts.TrustedProxies,
+		ReadTimeout:             15 * time.Second,
+		WriteTimeout:            15 * time.Second,
+		IdleTimeout:             60 * time.Second,
+		DisableStartupMessage:   true,
+		ErrorHandler:            appErrorHandler,
 	})
 	app.Use(accessLog)
 	// Frontend dilayani same-origin (nginx/Vite proxy), jadi CORS hanya aktif untuk origin yang didaftarkan.
 	if len(opts.AllowedOrigins) > 0 {
 		app.Use(cors.New(cors.Config{AllowOrigins: strings.Join(opts.AllowedOrigins, ",")}))
 	}
-	apiLimit := opts.APILimitPerMinute
-	if apiLimit <= 0 {
-		apiLimit = defaultAPIPerMinute
+
+	readLimit := opts.APIReadLimitPerMinute
+	if readLimit <= 0 {
+		if opts.APILimitPerMinute > 0 {
+			readLimit = opts.APILimitPerMinute
+		} else {
+			readLimit = defaultAPIReadPerMinute
+		}
 	}
-	app.Use("/api/v1/notes", rateLimit(apiLimit, nil))
+	writeLimit := opts.APIWriteLimitPerMinute
+	if writeLimit <= 0 {
+		if opts.APILimitPerMinute > 0 {
+			writeLimit = opts.APILimitPerMinute
+		} else {
+			writeLimit = defaultAPIWritePerMinute
+		}
+	}
+	readLimiter := rateLimit(readLimit, func(c *fiber.Ctx) string { return "r|" + c.IP() })
+	writeLimiter := rateLimit(writeLimit, func(c *fiber.Ctx) string { return "w|" + c.IP() })
+	app.Use("/api/v1/notes", func(c *fiber.Ctx) error {
+		if c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead {
+			return readLimiter(c)
+		}
+		return writeLimiter(c)
+	})
 	app.Use("/api/v1", deviceIDMiddleware)
 	registerDeviceRoutes(app, devices)
 	RegisterRoutes(app, uc, devices, hub, opts)

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
+	"strconv"
+	"strings"
 	"time"
 
 	"notely/internal/delivery/ws"
@@ -15,12 +18,23 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+const (
+	wsSubprotocolBase        = "notely"
+	wsSubprotocolTokenPrefix = "notely-token."
+	wsAuthTimeout            = 5 * time.Second
+)
+
 type NoteHandler struct {
-	uc      *usecase.NoteUsecase
-	session *usecase.NoteSessionService
-	devices *usecase.DeviceUsecase
-	hub     *ws.Hub
-	signer  *wstoken.Signer
+	uc          *usecase.NoteUsecase
+	session     *usecase.NoteSessionService
+	devices     *usecase.DeviceUsecase
+	hub         *ws.Hub
+	signer      *wstoken.Signer
+	lockout     *verifyLockout
+	connTracker *wsConnTracker
+	maxPerRoom  int
+	wsMsgRate   int
+	wsMsgBurst  int
 }
 
 // touch mencatat catatan ke daftar perangkat. Kegagalan hanya dicatat di log: catatan tetap harus bisa dibuka.
@@ -45,7 +59,34 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.De
 	} else {
 		session = usecase.NewNoteSessionService(uc)
 	}
-	h := &NoteHandler{uc: uc, session: session, devices: devices, hub: hub, signer: signer}
+	maxPerIP := opts.MaxWSConnsPerIP
+	if maxPerIP <= 0 {
+		maxPerIP = defaultMaxWSPerIP
+	}
+	maxPerRoom := opts.MaxWSConnsPerRoom
+	if maxPerRoom <= 0 {
+		maxPerRoom = defaultMaxWSPerRoom
+	}
+	wsRate := opts.WSMsgRatePerSec
+	if wsRate <= 0 {
+		wsRate = defaultWSMsgRatePerSec
+	}
+	wsBurst := opts.WSMsgBurst
+	if wsBurst <= 0 {
+		wsBurst = defaultWSMsgBurst
+	}
+	h := &NoteHandler{
+		uc:          uc,
+		session:     session,
+		devices:     devices,
+		hub:         hub,
+		signer:      signer,
+		lockout:     newVerifyLockout(opts.VerifyLockoutThreshold, opts.VerifyLockoutBase),
+		connTracker: newWSConnTracker(maxPerIP),
+		maxPerRoom:  maxPerRoom,
+		wsMsgRate:   wsRate,
+		wsMsgBurst:  wsBurst,
+	}
 
 	api := app.Group("/api/v1/notes")
 	createLimit := opts.CreateLimitPerMinute
@@ -69,11 +110,27 @@ func RegisterRoutes(app *fiber.App, uc *usecase.NoteUsecase, devices *usecase.De
 			return fiber.ErrForbidden
 		}
 		if websocket.IsWebSocketUpgrade(c) {
+			c.Locals("ws_client_ip", c.IP())
+			if tok := extractSubprotocolToken(c.Get("Sec-WebSocket-Protocol")); tok != "" {
+				c.Locals("ws_token", tok)
+			}
 			return c.Next()
 		}
 		return fiber.ErrUpgradeRequired
 	})
-	app.Get("/ws/notes/:slug", websocket.New(h.ServeWebSocket))
+	app.Get("/ws/notes/:slug", websocket.New(h.ServeWebSocket, websocket.Config{
+		Subprotocols: []string{wsSubprotocolBase},
+	}))
+}
+
+func extractSubprotocolToken(header string) string {
+	for _, part := range strings.Split(header, ",") {
+		p := strings.TrimSpace(part)
+		if strings.HasPrefix(p, wsSubprotocolTokenPrefix) {
+			return strings.TrimPrefix(p, wsSubprotocolTokenPrefix)
+		}
+	}
+	return ""
 }
 
 func (h *NoteHandler) CreateNote(c *fiber.Ctx) error {
@@ -110,6 +167,15 @@ func (h *NoteHandler) GetNote(c *fiber.Ctx) error {
 
 func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 	slug := c.Params("slug")
+	if rem := h.lockout.Remaining(slug); rem > 0 {
+		secs := int(math.Ceil(rem.Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(secs))
+		return writeError(c, fiber.StatusTooManyRequests, "RATE_LIMITED", "Terlalu banyak percobaan password gagal, coba lagi nanti")
+	}
+
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -122,8 +188,10 @@ func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 		if err != nil && !errors.Is(err, domain.ErrNoteNotFound) && !errors.Is(err, domain.ErrNoteExpired) {
 			return internalError(c, err)
 		}
+		h.lockout.RecordFailure(slug)
 		return writeError(c, fiber.StatusUnauthorized, "INVALID_PASSWORD", "Password salah")
 	}
+	h.lockout.Reset(slug)
 
 	note, err := h.uc.GetBySlug(c.Context(), slug)
 	if err != nil || note == nil {
@@ -138,7 +206,7 @@ func (h *NoteHandler) VerifyPassword(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{
 		"note":     note,
-		"ws_token": h.signer.Sign(note.ID),
+		"ws_token": h.signer.SignForVersion(note.ID, wstoken.PasswordVersion(note.PasswordHash)),
 	})
 }
 
@@ -224,6 +292,17 @@ const (
 )
 
 func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
+	clientIP, _ := conn.Locals("ws_client_ip").(string)
+	if clientIP == "" {
+		clientIP = conn.RemoteAddr().String()
+	}
+	if !h.connTracker.Acquire(clientIP) {
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "too many connections"))
+		_ = conn.Close()
+		return
+	}
+	defer h.connTracker.Release(clientIP)
+
 	slug := conn.Params("slug")
 	note, err := h.uc.GetBySlug(context.Background(), slug)
 	if err != nil {
@@ -232,15 +311,29 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		return
 	}
 
-	// Catatan berpassword hanya bisa disinkronkan setelah password terverifikasi:
-	// token diterbitkan oleh endpoint /verify dan berumur pendek.
-	if note.IsProtected && !h.signer.Verify(conn.Query("token"), note.ID) {
-		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "password required"))
-		_ = conn.Close()
-		return
-	}
-
 	conn.SetReadLimit(maxBodyBytes)
+
+	// Catatan berpassword hanya bisa disinkronkan setelah password terverifikasi:
+	// dukung token via Sec-WebSocket-Protocol (utama), query string (kompatibilitas lama), atau pesan AUTH pertama.
+	if note.IsProtected {
+		pwVer := wstoken.PasswordVersion(note.PasswordHash)
+		tok, _ := conn.Locals("ws_token").(string)
+		if tok == "" {
+			tok = conn.Query("token")
+		}
+		if tok == "" {
+			_ = conn.SetReadDeadline(time.Now().Add(wsAuthTimeout))
+			var authMsg ws.WSMessage
+			if err := conn.ReadJSON(&authMsg); err == nil && authMsg.Type == "AUTH" {
+				tok, _ = authMsg.Payload["token"].(string)
+			}
+		}
+		if !h.signer.VerifyForVersion(tok, note.ID, pwVer) {
+			_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "password required"))
+			_ = conn.Close()
+			return
+		}
+	}
 
 	room := h.hub.GetOrCreateRoom(note)
 	client := &ws.Client{
@@ -249,7 +342,11 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		Send:       make(chan []byte, 64),
 	}
 
-	room.Register(client)
+	if !room.TryRegister(client, h.maxPerRoom) {
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "room full"))
+		_ = conn.Close()
+		return
+	}
 
 	// Writer goroutine + heartbeat ping tiap 25 detik agar koneksi baca-saja tidak diputus.
 	// Handler baru boleh return setelah writer selesai, karena conn dikembalikan ke pool oleh Fiber.
@@ -287,13 +384,18 @@ func (h *NoteHandler) ServeWebSocket(conn *websocket.Conn) {
 		return conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 	})
 
-	// Reader loop
+	// Reader loop dengan token-bucket rate limiter per koneksi
+	msgLimiter := newTokenBucket(h.wsMsgRate, h.wsMsgBurst)
 	for {
 		var incoming ws.WSMessage
 		if err := conn.ReadJSON(&incoming); err != nil {
 			break
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
+		if !msgLimiter.Allow() {
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "rate limit exceeded"), time.Now().Add(time.Second))
+			return
+		}
 		if room.IsExpired() {
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "note expired"), time.Now().Add(time.Second))
 			return

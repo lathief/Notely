@@ -223,7 +223,7 @@ func TestAPILimitIsConfigurable(t *testing.T) {
 func TestGeneralRateLimitReturnsJSON(t *testing.T) {
 	app, _ := newApp(t)
 	var resp *http.Response
-	for i := 0; i < 61; i++ {
+	for i := 0; i < 121; i++ {
 		resp = do(t, app, "GET", "/api/v1/notes/tidak-ada", "")
 	}
 	var body struct {

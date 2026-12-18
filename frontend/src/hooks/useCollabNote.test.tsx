@@ -13,7 +13,10 @@ class FakeSocket {
   onmessage: ((e: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: ((e: { code: number }) => void) | null = null;
-  constructor(public url: string) {
+  constructor(
+    public url: string,
+    public protocols?: string | string[],
+  ) {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
@@ -129,5 +132,12 @@ describe('useCollabNote: koneksi', () => {
       type: 'CONTENT_UPDATE',
       payload: { content: 'ketikan saat offline' },
     });
+  });
+
+  it('mengirim ws_token lewat Sec-WebSocket-Protocol tanpa query string di URL', () => {
+    renderHook(() => useCollabNote({ slug: 'rahasia-slug', accessMode: 'EDIT', enabled: true, token: 'tok123.sig' }));
+    const socket = FakeSocket.instances[0];
+    expect(socket.url).not.toContain('token=');
+    expect(socket.protocols).toEqual(['notely', 'notely-token.tok123.sig']);
   });
 });

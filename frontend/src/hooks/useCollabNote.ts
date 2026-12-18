@@ -104,8 +104,9 @@ export function useCollabNote({ slug, accessMode, enabled = true, token }: Optio
     const open = () => {
       if (disposed) return;
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const query = token ? `?token=${encodeURIComponent(token)}` : '';
-      socket = new WebSocket(`${proto}://${window.location.host}/ws/notes/${slug}${query}`);
+      const url = `${proto}://${window.location.host}/ws/notes/${slug}`;
+      // Kirim ws_token lewat Sec-WebSocket-Protocol (bukan query string) agar tidak bocor di URL/log.
+      socket = token ? new WebSocket(url, ['notely', `notely-token.${token}`]) : new WebSocket(url);
       socketRef.current = socket;
 
       socket.onopen = () => {

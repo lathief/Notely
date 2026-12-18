@@ -77,7 +77,16 @@ func newRoom(note *domain.Note, session *usecase.NoteSessionService, cfg HubConf
 }
 
 func (r *Room) Register(c *Client) {
+	_ = r.TryRegister(c, 0)
+}
+
+// TryRegister mendaftarkan klien secara atomik dengan batas maksimum koneksi per room (maxClients <= 0 berarti tanpa batas).
+func (r *Room) TryRegister(c *Client, maxClients int) bool {
 	r.mu.Lock()
+	if maxClients > 0 && len(r.clients) >= maxClients {
+		r.mu.Unlock()
+		return false
+	}
 	r.clients[c] = true
 	activeCount := len(r.clients)
 	initMsg := WSMessage{
@@ -105,6 +114,7 @@ func (r *Room) Register(c *Client) {
 	}
 
 	r.broadcastPresence()
+	return true
 }
 
 func (r *Room) Unregister(c *Client) {

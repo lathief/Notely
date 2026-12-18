@@ -66,10 +66,13 @@ func main() {
 	app := httpDelivery.NewApp(noteUC, deviceUC, wsHub, httpDelivery.Options{
 		AllowedOrigins: splitList(os.Getenv("ALLOWED_ORIGINS")),
 		ProxyHeader:    os.Getenv("PROXY_HEADER"),
+		TrustedProxies: splitList(os.Getenv("TRUSTED_PROXIES")),
 
-		CreateLimitPerMinute: envInt("CREATE_RATE_LIMIT"),
-		APILimitPerMinute:    envInt("API_RATE_LIMIT"),
-		WSSigner:             wsSigner,
+		CreateLimitPerMinute:   envInt("CREATE_RATE_LIMIT"),
+		APILimitPerMinute:      envInt("API_RATE_LIMIT"),
+		APIReadLimitPerMinute:  envInt("API_READ_RATE_LIMIT"),
+		APIWriteLimitPerMinute: envInt("API_WRITE_RATE_LIMIT"),
+		WSSigner:               wsSigner,
 	})
 
 	port := os.Getenv("PORT")
