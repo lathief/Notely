@@ -18,6 +18,18 @@ func TestSignVerify(t *testing.T) {
 	if s.Verify(tok, "note-2") {
 		t.Fatal("token terikat ke id catatan lain")
 	}
+
+	h1, h2 := "$2a$10$hashpertama", "$2a$10$hashkedua"
+	vTok := s.SignForVersion("note-1", PasswordVersion(&h1))
+	if !s.VerifyForVersion(vTok, "note-1", PasswordVersion(&h1)) {
+		t.Fatal("token versi password yang cocok harus lolos")
+	}
+	if s.VerifyForVersion(vTok, "note-1", PasswordVersion(&h2)) {
+		t.Fatal("token lama harus langsung batal setelah password berubah")
+	}
+	if s.VerifyForVersion(vTok, "note-1", "") {
+		t.Fatal("token lama harus batal bila password dihapus")
+	}
 }
 
 func TestVerifyRejects(t *testing.T) {

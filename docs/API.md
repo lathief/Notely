@@ -1,8 +1,11 @@
 # Kontrak API (sampai Phase 2)
 
 Basis REST: `/api/v1`. Di luar basis itu hanya ada `GET /health` dan WebSocket `/ws/notes/:slug`.
-Semua body dan response REST berformat JSON. Error berbentuk `{"error": "<pesan>"}`.
-Kesalahan internal (500) selalu berpesan generik `Terjadi kesalahan pada server`; detailnya hanya ada di log.
+Semua body dan response REST berformat JSON. Seluruh respons error (termasuk 404 rute tidak dikenal, 413 `BodyLimit`, 429 rate limit, dan 500) memakai amplop JSON terstruktur dari `ErrorHandler` tunggal:
+```json
+{"error": {"code": "NOTE_NOT_FOUND", "message": "Catatan tidak ditemukan"}}
+```
+Kesalahan internal (500, `INTERNAL_ERROR`) selalu berpesan generik `Terjadi kesalahan pada server`; detailnya hanya ada di log.
 
 Tidak ada spesifikasi OpenAPI/Swagger di repositori ini. Dokumen ini adalah satu-satunya kontrak API tertulis.
 
@@ -27,9 +30,11 @@ Tidak ada akun, sesi, atau token login. Hak akses ditentukan oleh slug di URL:
 | Isi | 1 MiB (1.048.576 byte) | HTTP `413`, WS ditutup 1009 |
 | Body request | 2 MiB + 4 KiB | `413` dari server sebelum handler jalan |
 | Pesan WebSocket | 2 MiB + 4 KiB | Koneksi ditutup (1009) |
-| Semua `/api/v1/notes/*` | 60 permintaan/menit per IP (env `API_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
-| `POST /notes` | 10 permintaan/menit per IP (env `CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
-| `POST /notes/:slug/verify` | 10 permintaan/menit per IP dan slug | `429` JSON + `Retry-After: 60` |
+| `/api/v1/notes/*` (baca: `GET`/`HEAD`) | 120 permintaan/menit per IP (`API_READ_RATE_LIMIT` / `API_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
+| `/api/v1/notes/*` (tulis: `POST`/`PUT`/`PATCH`/`DELETE`) | 30 permintaan/menit per IP (`API_WRITE_RATE_LIMIT` / `API_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
+| `POST /notes` | 10 permintaan/menit per IP (`CREATE_RATE_LIMIT`) | `429` JSON + `Retry-After: 60` |
+| `POST /notes/:slug/verify` | 10 permintaan/menit per IP+slug + *exponential lockout* per slug setelah 5 gagal | `429` JSON + `Retry-After` dinamis |
+| WebSocket | maks. 20 koneksi/IP, 50 koneksi/room, token bucket 10 pesan/detik (burst 20) | WS ditutup `1008` |
 | Semua `/api/v1/devices/me/*` | 120 permintaan/menit per IP | `429` JSON + `Retry-After: 60` |
 | Tag per catatan | 10 tag, 32 karakter per tag | `409` / `400` |
 | Pencarian | 1-5 istilah huruf/angka, minimal 2 karakter per istilah | `400` |
@@ -78,10 +83,10 @@ Body: `{"password": "..."}`.
 
 ### `PUT /api/v1/notes/:edit_slug`
 Body: `{"title": "", "content": "", "version": 1}`. Judul kosong menjadi `Untitled Note`.
-Pemeriksaan akses dilakukan lebih dulu daripada pembacaan body.
+Penulisan disinkronkan melalui `NoteSessionService`: selain menyimpan ke MySQL dengan *optimistic locking*, room WebSocket aktif (bila ada) ikut diperbarui dan mem-broadcast ke klien.
 - `200`: `{"version": <baru>, "status": "SAVED"}`.
 - `400`: body bukan JSON yang valid (atau `version` bukan bilangan bulat tidak negatif).
-- `403`: slug bukan `edit_slug`, tidak ada, atau kedaluwarsa (respons sama untuk ketiganya).
+- `403`: slug adalah `view_slug` (bukan `edit_slug`). `404`: slug tidak ada. `410`: kedaluwarsa. `500`: kesalahan server/DB.
 - `409`: `version` usang. `413`: melewati batas ukuran.
 
 ### `PATCH /api/v1/notes/:edit_slug/settings`
@@ -170,18 +175,17 @@ Isi `ALLOWED_ORIGINS` untuk mengizinkan frontend di origin lain memanggil API (j
 }
 ```
 
-## WebSocket `/ws/notes/:slug[?token=<ws_token>]`
+## WebSocket `/ws/notes/:slug`
 
 Handshake ditolak `403` bila header `Origin` ada dan host-nya berbeda dari `Host` request serta tidak ada di `ALLOWED_ORIGINS`.
 Permintaan ke `/ws/...` yang bukan upgrade WebSocket dijawab `426 Upgrade Required`.
-Catatan berpassword wajib menyertakan `token` dari `/verify`. Endpoint ini tidak mencatat catatan ke daftar perangkat
-(pencatatan dilakukan oleh endpoint REST) dan tidak membaca `X-Device-ID`.
+Untuk catatan berpassword, `ws_token` dari `/verify` terikat ke versi hash password (otomatis batal & sesi aktif diputus saat password diubah/dihapus) dan dapat dikirim melalui:
+1. **Utama (browser):** header `Sec-WebSocket-Protocol: notely, notely-token.<ws_token>` (tanpa query string).
+2. **Alternatif:** pesan JSON pertama dalam 5 detik `{"type":"AUTH","payload":{"token":"<ws_token>"}}`.
+3. **Kompatibilitas lama:** query string `?token=<ws_token>`.
 
-Close code: `1008` (catatan tidak tersedia atau token salah), `1009` (pesan atau field melebihi batas).
-Server menutup koneksi yang tidak mengirim pesan apa pun selama 60 detik (tenggat baca diperbarui oleh setiap pesan masuk
-atau pong). Server tidak mengirim ping dan frontend tidak mengirim pesan keep-alive, jadi koneksi yang hanya membaca
-(mis. tautan baca yang dibiarkan terbuka) ditutup setelah 60 detik; `useCollabNote` lalu menyambung ulang otomatis dengan
-jeda 1, 2, 4, 8, lalu 15 detik, dan menerima `INIT_STATE` baru.
+Close code: `1001` (server shutdown atau catatan kedaluwarsa), `1008` (catatan tidak tersedia, token salah/dicabut, batas koneksi, atau rate limit pesan terlampaui), `1009` (pesan/field melebihi batas).
+Server mengirim **ping heartbeat setiap 25 detik** dan memperpanjang batas baca 60 detik pada setiap pesan atau pong, sehingga sesi baca-saja tetap hidup tanpa putus berkala. Klien frontend juga menyimpan antrean ketikan lokal saat koneksi putus dan menyinkronkannya setelah `INIT_STATE`.
 
 Semua pesan teks JSON: `{"type": "...", "payload": {...}, "timestamp": "RFC3339"}`.
 

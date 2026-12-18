@@ -37,12 +37,13 @@ flowchart LR
 
 | Metrik | Nilai Terukur | Keterangan |
 | --- | --- | --- |
-| Backend Go unit/HTTP tests | **68 fungsi test** | Lulus `go test -race -count=1 ./...` |
-| Backend statement coverage (tanpa MySQL) | **41,5%** | `http` 88,1% · `usecase` 87,8% · `slug` 92,9% · `wstoken` 90,2% (`mysql` integrasi jalan di CI) |
-| Frontend Vitest unit & component tests | **153 test** (22 file) | Lulus `npx tsc --noEmit` & `npx vitest run` |
+| Backend Go unit/HTTP/WS tests | **83 fungsi test** | Lulus `go test -race -count=1 ./...` |
+| Backend statement coverage (tanpa MySQL) | **59,1%** | `ws` **87,9%** · `worker` **91,7%** · `http` 87,0% · `slug` 92,9% · `wstoken` 89,4% (`mysql` integrasi jalan di CI) |
+| Frontend Vitest unit & component tests | **155 test** (22 file) | Lulus `npx tsc --noEmit` & `npx vitest run` |
+| Vulnerability scan (`govulncheck` & `npm audit --omit=dev`) | **0 kerentanan** | Terverifikasi pada dependensi produksi Go & npm |
 | End-to-End (Playwright) | **7 skenario** | Menjalankan stack penuh (nginx + Go + MySQL) di CI |
 | Endpoint API | **12** | 5 REST catatan, 5 REST perangkat, `GET /health`, 1 WebSocket |
-| Architecture Decision Records | **2 ADR** | [docs/adr/](docs/adr/) |
+| Architecture Decision Records | **3 ADR** | [docs/adr/](docs/adr/) |
 | Migrasi SQL | **3 migrasi** (up + down) | Di-embed ke binary, diuji `up → down → up` di CI |
 
 ---
@@ -150,8 +151,9 @@ make e2e                # Playwright E2E terhadap stack Docker penuh
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE` | `secret`, `notepad_db` | Konfigurasi container MySQL di Docker Compose |
 | `MYSQL_DSN` | loopback default | DSN langsung saat menjalankan backend di luar Docker |
 | `ALLOWED_ORIGINS` | kosong | Origin tambahan untuk CORS & WebSocket (pisah koma) |
-| `PROXY_HEADER` | kosong (`X-Real-IP` di Compose) | Header IP klien dari reverse proxy tepercaya |
-| `CREATE_RATE_LIMIT` / `API_RATE_LIMIT` | `10` / `60` | Batas permintaan per IP per menit |
+| `PROXY_HEADER` / `TRUSTED_PROXIES` | kosong (`X-Real-IP` + CIDR privat di Compose) | Header IP klien & daftar CIDR reverse proxy tepercaya |
+| `CREATE_RATE_LIMIT` | `10` | Batas `POST /api/v1/notes` per IP per menit |
+| `API_READ_RATE_LIMIT` / `API_WRITE_RATE_LIMIT` | `120` / `30` | Batas terpisah baca (`GET`/`HEAD`) vs tulis (`POST`/`PUT`/`PATCH`/`DELETE`); `API_RATE_LIMIT` menimpa keduanya |
 
 ---
 
@@ -162,7 +164,7 @@ State WebSocket saat ini masih hidup di RAM satu instance (model *last-write-win
 | Phase | Fokus | Status |
 | --- | --- | --- |
 | Phase 0 (Hardening & Portfolio) | Fail-closed secret, validasi ketat, container non-root, Nginx hardening, governance & ADR | **Selesai** |
-| Phase 1 (Integrity & CI Supply-Chain) | Perbaikan konflik versi `Room`, graceful shutdown flush, WS ping/rate-limit, `govulncheck`/Trivy/SBOM/Cosign | Direncanakan |
+| Phase 1 (Integrity & CI Supply-Chain) | `NoteSessionService` rebase/backoff flush, graceful shutdown, WS heartbeat/DoS/revocation, CI lint/vuln/Trivy/SBOM/Cosign | **Selesai** |
 | Phase 2 (Observability & DB Scale) | `/ready`, `/metrics` Prometheus, OpenTelemetry, keyset pagination, OpenAPI 3.1, benchmark `k6` | Direncanakan |
 | Phase 3 (Multi-Replica & Retention) | Redis Pub/Sub backplane + limiter terdistribusi, retensi & leader lock cleanup, `testcontainers-go` | Direncanakan |
 | Phase 4 (Flagship Features) | Kolaborasi CRDT (**Yjs** + awareness) & riwayat versi catatan (*diff* + *restore*) | Direncanakan |

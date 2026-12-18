@@ -13,7 +13,10 @@ class FakeSocket {
   onmessage: ((e: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: ((e: { code: number }) => void) | null = null;
-  constructor(public url: string) {
+  constructor(
+    public url: string,
+    public protocols?: string | string[],
+  ) {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
@@ -92,5 +95,49 @@ describe('useCollabNote: koneksi', () => {
     const { result } = edit(true);
     act(() => FakeSocket.instances[0].onclose?.({ code: 1006 }));
     expect(result.current.limitError).toBeNull();
+  });
+
+  it('mengantrekan ketikan saat koneksi putus dan menyinkronkannya setelah reconnect INIT_STATE', () => {
+    const { result } = edit(true);
+    const first = FakeSocket.instances[0];
+    act(() => {
+      first.readyState = 3; // CLOSED
+      first.onclose?.({ code: 1006 });
+    });
+
+    // Pengguna mengetik saat socket sedang putus / menunggu reconnect.
+    act(() => result.current.updateContent('ketikan saat offline'));
+    expect(result.current.content).toBe('ketikan saat offline');
+    expect(result.current.syncStatus).toBe('OFFLINE');
+
+    // Jeda reconnect 1 detik lewat -> socket baru terbuka.
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(FakeSocket.instances).toHaveLength(2);
+    const second = FakeSocket.instances[1];
+    act(() => {
+      second.readyState = FakeSocket.OPEN;
+      second.onopen?.();
+      second.onmessage?.({
+        data: JSON.stringify({
+          type: 'INIT_STATE',
+          payload: { title: 'Lama', content: 'isi lama di server', active_users: 1 },
+        }),
+      });
+    });
+
+    // Ketikan lokal tidak boleh tertimpa dan langsung dikirim ke server.
+    expect(result.current.content).toBe('ketikan saat offline');
+    expect(second.sent).toHaveLength(1);
+    expect(JSON.parse(second.sent[0])).toMatchObject({
+      type: 'CONTENT_UPDATE',
+      payload: { content: 'ketikan saat offline' },
+    });
+  });
+
+  it('mengirim ws_token lewat Sec-WebSocket-Protocol tanpa query string di URL', () => {
+    renderHook(() => useCollabNote({ slug: 'rahasia-slug', accessMode: 'EDIT', enabled: true, token: 'tok123.sig' }));
+    const socket = FakeSocket.instances[0];
+    expect(socket.url).not.toContain('token=');
+    expect(socket.protocols).toEqual(['notely', 'notely-token.tok123.sig']);
   });
 });

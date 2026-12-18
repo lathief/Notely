@@ -11,9 +11,6 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// errnoFKViolation: baris induk tidak ada (device_notes untuk tag).
-const errnoFKViolation = 1452
-
 type deviceMySQLRepo struct {
 	db *sqlx.DB
 }
@@ -102,7 +99,7 @@ func (r *deviceMySQLRepo) List(ctx context.Context, deviceID string, f domain.Li
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var it struct {
 			domain.DeviceNoteItem

@@ -31,6 +31,25 @@ func (r *noteMySQLRepo) Create(ctx context.Context, n *domain.Note) error {
 	return err
 }
 
+func (r *noteMySQLRepo) FindByID(ctx context.Context, id string) (*domain.Note, error) {
+	var n domain.Note
+	query := `
+		SELECT id, edit_slug, view_slug, title, content, version, password_hash, expires_at, last_edited_at, created_at, updated_at
+		FROM notes
+		WHERE id = ?
+		LIMIT 1
+	`
+	if err := r.db.GetContext(ctx, &n, query, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, domain.ErrNoteNotFound
+		}
+		return nil, err
+	}
+	n.IsProtected = n.PasswordHash != nil && *n.PasswordHash != ""
+	n.AccessMode = domain.AccessModeEdit
+	return &n, nil
+}
+
 func (r *noteMySQLRepo) FindBySlug(ctx context.Context, slug string) (*domain.Note, error) {
 	var n domain.Note
 	query := `

@@ -8,7 +8,10 @@ function stubFetch(body: string, status: number) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('api error handling', () => {
-  it('memakai pesan error dari body JSON', async () => {
+  it('memakai pesan error dari body JSON terstruktur maupun format lama', async () => {
+    stubFetch('{"error":{"code":"NOTE_NOT_FOUND","message":"Catatan tidak ditemukan"}}', 404);
+    await expect(api.getNote('x')).rejects.toMatchObject({ message: 'Catatan tidak ditemukan', status: 404 });
+
     stubFetch('{"error":"Catatan tidak ditemukan"}', 404);
     await expect(api.getNote('x')).rejects.toMatchObject({ message: 'Catatan tidak ditemukan', status: 404 });
   });

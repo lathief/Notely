@@ -20,6 +20,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/sync/errgroup"
 )
 
 func main() {
@@ -59,37 +60,63 @@ func main() {
 	deviceUC := usecase.NewDeviceUsecase(mysql.NewDeviceNoteMySQLRepository(db))
 	wsHub := ws.NewHub(noteUC)
 
-	workerCtx, stopWorker := context.WithCancel(context.Background())
-	defer stopWorker()
-	go worker.StartCleanupWorker(workerCtx, noteRepo, 15*time.Minute)
+	rootCtx, stopSignal := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignal()
 
 	app := httpDelivery.NewApp(noteUC, deviceUC, wsHub, httpDelivery.Options{
 		AllowedOrigins: splitList(os.Getenv("ALLOWED_ORIGINS")),
 		ProxyHeader:    os.Getenv("PROXY_HEADER"),
+		TrustedProxies: splitList(os.Getenv("TRUSTED_PROXIES")),
 
-		CreateLimitPerMinute: envInt("CREATE_RATE_LIMIT"),
-		APILimitPerMinute:    envInt("API_RATE_LIMIT"),
-		WSSigner:             wsSigner,
+		CreateLimitPerMinute:   envInt("CREATE_RATE_LIMIT"),
+		APILimitPerMinute:      envInt("API_RATE_LIMIT"),
+		APIReadLimitPerMinute:  envInt("API_READ_RATE_LIMIT"),
+		APIWriteLimitPerMinute: envInt("API_WRITE_RATE_LIMIT"),
+		WSSigner:               wsSigner,
 	})
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
-	go func() {
+
+	g, gCtx := errgroup.WithContext(rootCtx)
+
+	g.Go(func() error {
+		worker.StartCleanupWorker(gCtx, noteRepo, 15*time.Minute)
+		return nil
+	})
+
+	g.Go(func() error {
 		slog.Info("server berjalan", "port", port)
-		if err := app.Listen(":" + port); err != nil {
-			slog.Error("server berhenti", "err", err)
+		if err := app.Listen(":" + port); err != nil && gCtx.Err() == nil {
+			return err
 		}
-	}()
+		return nil
+	})
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	g.Go(func() error {
+		<-gCtx.Done()
+		slog.Info("menutup server secara graceful")
 
-	slog.Info("menutup server secara graceful")
-	stopWorker()
-	_ = app.Shutdown()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		if err := wsHub.Shutdown(shutdownCtx); err != nil {
+			slog.Error("gagal flush sebagian room saat shutdown", "err", err)
+		}
+		if err := app.ShutdownWithTimeout(15 * time.Second); err != nil {
+			slog.Error("gagal menutup HTTP server secara graceful", "err", err)
+		}
+		if err := db.Close(); err != nil {
+			slog.Error("gagal menutup koneksi pool MySQL", "err", err)
+		}
+		return nil
+	})
+
+	if err := g.Wait(); err != nil {
+		fatal("server berhenti karena error", err)
+	}
 }
 
 func fatal(msg string, err error) {

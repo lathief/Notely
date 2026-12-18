@@ -49,6 +49,17 @@ func (u *NoteUsecase) CreateNote(ctx context.Context) (*domain.Note, error) {
 	return note, nil
 }
 
+func (u *NoteUsecase) GetByID(ctx context.Context, id string) (*domain.Note, error) {
+	note, err := u.repo.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if note.IsExpired() {
+		return nil, domain.ErrNoteExpired
+	}
+	return note, nil
+}
+
 func (u *NoteUsecase) GetBySlug(ctx context.Context, s string) (*domain.Note, error) {
 	note, err := u.repo.FindBySlug(ctx, s)
 	if err != nil {

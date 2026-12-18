@@ -29,7 +29,7 @@ func registerDeviceRoutes(app *fiber.App, uc *usecase.DeviceUsecase) {
 // requireDevice menolak permintaan tanpa X-Device-ID yang valid.
 func requireDevice(c *fiber.Ctx) error {
 	if deviceOf(c) == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Header X-Device-ID tidak ada atau tidak valid"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_DEVICE_ID", "Header X-Device-ID tidak ada atau tidak valid")
 	}
 	return c.Next()
 }
@@ -47,17 +47,17 @@ func (h *DeviceHandler) ListNotes(c *fiber.Ctx) error {
 	return c.JSON(page)
 }
 
-// failTag menulis respons untuk error tag/daftar yang dikenal (handled=true), atau 500 generik untuk error lain.
+// failTag menulis respons untuk error tag/daftar yang dikenal, atau 500 generik untuk error lain.
 func failTag(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrInvalidTag):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Tag tidak valid: 1-32 karakter huruf, angka, '-' atau '_'"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_TAG", "Tag tidak valid: 1-32 karakter huruf, angka, '-' atau '_'")
 	case errors.Is(err, domain.ErrQueryTooShort):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Kata kunci minimal 2 huruf atau angka"})
+		return writeError(c, fiber.StatusBadRequest, "QUERY_TOO_SHORT", "Kata kunci minimal 2 huruf atau angka")
 	case errors.Is(err, domain.ErrTooManyTags):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": fmt.Sprintf("Maksimal %d tag per catatan", domain.MaxTagsPerNote)})
+		return writeError(c, fiber.StatusConflict, "TOO_MANY_TAGS", fmt.Sprintf("Maksimal %d tag per catatan", domain.MaxTagsPerNote))
 	case errors.Is(err, domain.ErrNotInList):
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ada di daftar perangkat ini"})
+		return writeError(c, fiber.StatusNotFound, "NOT_IN_LIST", "Catatan tidak ada di daftar perangkat ini")
 	}
 	return internalError(c, err)
 }
@@ -67,7 +67,7 @@ func (h *DeviceHandler) AddTag(c *fiber.Ctx) error {
 		Tag string `json:"tag"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+		return writeError(c, fiber.StatusBadRequest, "INVALID_PAYLOAD", "Payload tidak valid")
 	}
 	tag, err := h.uc.AddTag(c.Context(), deviceOf(c), c.Params("note_id"), req.Tag)
 	if err != nil {
@@ -96,7 +96,7 @@ func (h *DeviceHandler) RemoveNote(c *fiber.Ctx) error {
 	err := h.uc.Remove(c.Context(), deviceOf(c), c.Params("note_id"))
 	switch {
 	case errors.Is(err, domain.ErrNotInList):
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Catatan tidak ada di daftar perangkat ini"})
+		return writeError(c, fiber.StatusNotFound, "NOT_IN_LIST", "Catatan tidak ada di daftar perangkat ini")
 	case err != nil:
 		return internalError(c, err)
 	}

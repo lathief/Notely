@@ -1,12 +1,14 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	httpd "notely/internal/delivery/http"
 	"notely/internal/delivery/ws"
@@ -120,6 +122,59 @@ func TestSettingsErrors(t *testing.T) {
 	}
 }
 
+type failingNoteRepo struct{ err error }
+
+func (f failingNoteRepo) Create(context.Context, *domain.Note) error             { return f.err }
+func (f failingNoteRepo) FindByID(context.Context, string) (*domain.Note, error) { return nil, f.err }
+func (f failingNoteRepo) FindBySlug(context.Context, string) (*domain.Note, error) {
+	return nil, f.err
+}
+func (f failingNoteRepo) UpdateContent(context.Context, string, string, string, uint) (uint, error) {
+	return 0, f.err
+}
+func (f failingNoteRepo) UpdateSettings(context.Context, string, *string, *time.Time) error {
+	return f.err
+}
+func (f failingNoteRepo) DeleteExpired(context.Context) (int64, error) { return 0, f.err }
+
+func TestUnifiedErrorHandlerAndPutErrors(t *testing.T) {
+	app, note := newApp(t)
+
+	// Rute tidak dikenal harus membalas JSON terstruktur (bukan teks polos Fiber).
+	resp := do(t, app, "GET", "/api/v1/tidak-ada", "")
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if resp.StatusCode != 404 || json.NewDecoder(resp.Body).Decode(&env) != nil || env.Error.Code != "NOT_FOUND" {
+		t.Fatalf("unknown route: status=%d env=%+v", resp.StatusCode, env)
+	}
+
+	// PUT memakai view_slug -> 403 FORBIDDEN; slug tak ada -> 404 NOTE_NOT_FOUND.
+	if got := do(t, app, "PUT", "/api/v1/notes/"+note.ViewSlug, `{"title":"t","content":"c","version":1}`).StatusCode; got != 403 {
+		t.Fatalf("PUT view_slug: status=%d, want 403", got)
+	}
+	if got := do(t, app, "PUT", "/api/v1/notes/slug-ga-ada", `{"title":"t","content":"c","version":1}`).StatusCode; got != 404 {
+		t.Fatalf("PUT missing slug: status=%d, want 404", got)
+	}
+
+	// PUT saat DB down harus 500 INTERNAL_ERROR, bukan tersamar menjadi 403.
+	badUC := usecase.NewNoteUsecase(failingNoteRepo{err: errSecret})
+	badApp := httpd.NewApp(badUC, usecase.NewDeviceUsecase(failingDeviceRepo{}), ws.NewHub(badUC), httpd.Options{})
+	resp500 := do(t, badApp, "PUT", "/api/v1/notes/any-slug", `{"title":"t","content":"c","version":1}`)
+	var env500 struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if resp500.StatusCode != 500 || json.NewDecoder(resp500.Body).Decode(&env500) != nil || env500.Error.Code != "INTERNAL_ERROR" {
+		t.Fatalf("PUT DB error: status=%d env=%+v, want 500 INTERNAL_ERROR", resp500.StatusCode, env500)
+	}
+}
+
 func TestCORS(t *testing.T) {
 	req := func(app *fiber.App) *http.Response {
 		r := httptest.NewRequest("GET", "/health", nil)
@@ -168,12 +223,17 @@ func TestAPILimitIsConfigurable(t *testing.T) {
 func TestGeneralRateLimitReturnsJSON(t *testing.T) {
 	app, _ := newApp(t)
 	var resp *http.Response
-	for i := 0; i < 61; i++ {
+	for i := 0; i < 121; i++ {
 		resp = do(t, app, "GET", "/api/v1/notes/tidak-ada", "")
 	}
-	var body struct{ Error string }
-	if resp.StatusCode != 429 || json.NewDecoder(resp.Body).Decode(&body) != nil || body.Error == "" {
-		t.Fatalf("status %d error %q, want 429 dengan body JSON", resp.StatusCode, body.Error)
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if resp.StatusCode != 429 || json.NewDecoder(resp.Body).Decode(&body) != nil || body.Error.Code != "RATE_LIMITED" || body.Error.Message == "" {
+		t.Fatalf("status %d error %+v, want 429 dengan body JSON terstruktur", resp.StatusCode, body.Error)
 	}
 }
 
@@ -282,7 +342,7 @@ func TestWebSocketOriginCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("origin sama harus lolos: %v", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 }
 
 func TestWebSocketClosesOnOversizedPayload(t *testing.T) {
@@ -303,7 +363,7 @@ func TestWebSocketClosesOnOversizedPayload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			if _, _, err := conn.ReadMessage(); err != nil { // INIT_STATE
 				t.Fatal(err)
 			}

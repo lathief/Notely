@@ -5,6 +5,13 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -31,8 +38,25 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: gofmt
         run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test -race ./...
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          working-directory: backend
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Unit, race & integration tests with coverage gate
+        run: |
+          go test -race -count=1 -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tail -n 1
+          ws_cov=$(go test -cover ./internal/delivery/ws | awk '/coverage:/ { gsub(/%/, "", $5); print $5 }')
+          echo "delivery/ws coverage: ${ws_cov}%"
+          awk -v cov="${ws_cov}" 'BEGIN { if (cov + 0 < 80.0) { print "delivery/ws coverage below 80%: " cov; exit 1 } }'
+          total_cov=$(go tool cover -func=coverage.out | awk '/^total:/ { gsub(/%/, "", $3); print $3 }')
+          echo "total coverage: ${total_cov}%"
+          awk -v cov="${total_cov}" 'BEGIN { if (cov + 0 < 60.0) { print "total coverage below 60%: " cov; exit 1 } }'
 
   frontend:
     runs-on: ubuntu-latest
@@ -47,17 +71,92 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Production dependency vulnerability audit
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
 
-  # Membangun image lewat docker compose (menggantikan job build terpisah) lalu menjalankan E2E Playwright
-  # terhadap stack penuh: nginx + backend + MySQL.
+  supply-chain:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build backend image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          load: true
+          tags: notely-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Build frontend image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          load: true
+          tags: notely-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Trivy backend image scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: notely-backend:ci
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Generate SPDX SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: notely-sbom.spdx.json
+          upload-artifact: false
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+      - name: Sign SBOM with Cosign (keyless OIDC on master)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          cosign sign-blob --yes \
+            --output-signature notely-sbom.spdx.json.sig \
+            --output-certificate notely-sbom.spdx.json.pem \
+            notely-sbom.spdx.json
+          cosign verify-blob \
+            --signature notely-sbom.spdx.json.sig \
+            --certificate notely-sbom.spdx.json.pem \
+            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/.*" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            notely-sbom.spdx.json
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-spdx
+          path: |
+            notely-sbom.spdx.json
+            notely-sbom.spdx.json.sig
+            notely-sbom.spdx.json.pem
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Membangun stack lewat docker compose lalu menjalankan E2E Playwright terhadap nginx + backend + MySQL.
   e2e:
     runs-on: ubuntu-latest
     needs: [backend, frontend]
     env:
-      # Semua tes berasal dari satu IP, jadi batas bawaan (10 catatan baru dan 60 permintaan per menit) dilonggarkan
+      # Semua tes berasal dari satu IP, jadi batas bawaan dilonggarkan
       CREATE_RATE_LIMIT: 1000
       API_RATE_LIMIT: 1000
     steps:
@@ -68,7 +167,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Bangun dan jalankan stack
-        run: docker compose up --build -d
+        run: docker compose up --build -d --wait
       - name: Tunggu backend siap
         run: curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-connrefused --retry-all-errors http://127.0.0.1:8080/health
       - name: Pasang dependensi dan Chromium

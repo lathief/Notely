@@ -1,0 +1,23 @@
+version: "2"
+
+run:
+  timeout: 3m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      exclude-functions:
+        - (*github.com/gofiber/contrib/websocket.Conn).WriteMessage
+        - (*github.com/gofiber/contrib/websocket.Conn).WriteControl
+        - (*github.com/gofiber/contrib/websocket.Conn).Close
+        - (*github.com/gofiber/contrib/websocket.Conn).SetReadDeadline
+        - (*github.com/gofiber/contrib/websocket.Conn).SetWriteDeadline
+        - (*github.com/gofiber/fiber/v2.App).Shutdown
+        - (io.Closer).Close
