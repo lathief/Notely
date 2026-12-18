@@ -33,12 +33,13 @@ flowchart LR
 
 | Metric | Measured Value | Notes |
 | --- | --- | --- |
-| Backend Go tests | **68 test functions** | `go test -race -count=1 ./...` |
-| Backend coverage (unit/HTTP, no MySQL) | **41.5%** | `http` 88.1% · `usecase` 87.8% · `slug` 92.9% · `wstoken` 90.2% (`mysql` runs in CI) |
-| Frontend Vitest suite | **153 tests** (22 files) | `npx tsc --noEmit` & `npx vitest run` |
+| Backend Go tests | **83 test functions** | `go test -race -count=1 ./...` |
+| Backend coverage (unit/HTTP/WS, no MySQL) | **59.1%** | `ws` **87.9%** · `worker` **91.7%** · `http` 87.0% · `slug` 92.9% · `wstoken` 89.4% (`mysql` runs in CI) |
+| Frontend Vitest suite | **155 tests** (22 files) | `npx tsc --noEmit` & `npx vitest run` |
+| Vulnerability scans (`govulncheck` / `npm audit --omit=dev`) | **0 vulnerabilities** | Clean production Go & npm dependency trees |
 | Playwright E2E suite | **7 full-stack scenarios** | Runs against nginx + Go + MySQL in CI |
 | API surface | **12 endpoints** | 10 REST + `GET /health` + 1 WebSocket |
-| ADRs | **2** | [docs/adr/](docs/adr/) |
+| ADRs | **3** | [docs/adr/](docs/adr/) |
 
 ## Quick Start
 
@@ -59,7 +60,7 @@ docker compose up -d --wait   # or: make up
 ## Roadmap
 
 - **Phase 0 (Done):** Fail-closed secrets, strict validation, non-root containers, Nginx hardening, ADRs & governance.
-- **Phase 1 (Planned):** Room version-conflict recovery, graceful shutdown flush, WS heartbeat/rate-limiting, CI supply-chain (`govulncheck`, Trivy, SBOM, Cosign).
+- **Phase 1 (Done):** `NoteSessionService` version-conflict rebase & backoff flush recovery, unified JSON error envelope, graceful shutdown (`Hub.Shutdown` + `errgroup` + `db.Close`), WS heartbeat/DoS guards/token revocation via `Sec-WebSocket-Protocol`, dependency upgrades (0 prod vulns), and supply-chain CI (`golangci-lint`, `govulncheck`, Trivy, Syft SBOM, Cosign, coverage gates).
 - **Phase 2 (Planned):** `/ready`, Prometheus `/metrics`, OpenTelemetry, keyset pagination, OpenAPI 3.1, `k6` benchmarks.
 - **Phase 3 (Planned):** Redis Pub/Sub multi-replica backplane, data retention & leader-locked cleanup, `testcontainers-go`.
 - **Phase 4 (Planned):** Yjs CRDT real-time collaboration & note version history (diff + restore).
